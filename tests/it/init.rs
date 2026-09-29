@@ -164,8 +164,13 @@ fn print_holds_the_required_wording() {
     let block = text(&block);
     assert!(block.starts_with("<!-- gander:start -->\n"));
     assert!(block.ends_with("<!-- gander:end -->\n"));
-    for word in ["ls", "find", "tree", "wc", "du", "file", "grep", "sed -n"] {
+    for word in [
+        "ls", "find", "tree", "wc", "du", "file", "grep", "sed -n", "head", "tail",
+    ] {
         assert!(block.contains(&format!("`{word}")), "{word}");
+    }
+    for word in ["--max-output 0", "--width", "hidden"] {
+        assert!(block.contains(word), "{word}");
     }
 }
 

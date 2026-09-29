@@ -350,6 +350,11 @@ any other instructions file, paste the output of `gander init --print`.
 The rules are worded as requirements (use `gander` to explore, not `ls`, `find`,
 `tree`, `wc`, `du` or `file`; run `gander` on a file before reading it, then read
 only the part you need), because a soft hint did not change what agents did.
+They also teach the agent to read the output whole: never pipe `gander` into
+`head` or `tail`, since its output is already capped and the small files come
+last; rerun with `--max-output 0` when a listing ends in `+N more (--max-output)`,
+and raise `--width` when a line is cut; the `N hidden` footer counts hidden and
+ignored entries, not a cut listing, and naming a hidden entry shows it.
 
 For agents, prefer the plain text output over `--json`: it's shorter, and models
 read it fine. Keep `--json` for scripts.

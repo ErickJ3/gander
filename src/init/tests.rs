@@ -25,7 +25,20 @@ fn block_starts_and_ends_with_the_markers() {
 fn block_is_ascii_and_names_the_rules() {
     assert!(BLOCK.is_ascii());
     for word in [
-        "`ls`", "`find`", "`tree`", "`wc`", "`du`", "`file`", "grep", "sed -n", "required",
+        "`ls`",
+        "`find`",
+        "`tree`",
+        "`wc`",
+        "`du`",
+        "`file`",
+        "grep",
+        "sed -n",
+        "required",
+        "`head`",
+        "`tail`",
+        "--max-output 0",
+        "--width",
+        "hidden",
     ] {
         assert!(BLOCK.contains(word), "{word} missing from BLOCK");
     }

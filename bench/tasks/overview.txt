@@ -1,0 +1,1 @@
+Explore the project in the current directory and give me a thorough overview: what it is, how it is organized, the main components and how they fit together, how to build and test it, and anything notable. Be concrete with file paths and sizes. Do not modify files, build, or run tests.

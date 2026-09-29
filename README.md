@@ -184,6 +184,9 @@ rerunning `gander init` refreshes them in place. Prefer plain text over `--json`
 for agents. Samples are real lines from your data, so whatever `gander` prints
 goes to the model provider.
 
+[`bench/`](bench/README.md) measures what the rules change for an agent (time, cost,
+tokens, accuracy) on a pinned public repo, so you can reproduce the numbers.
+
 ## Roadmap
 
 - Structural summaries: JSON keys and types, CSV column types, log time range.

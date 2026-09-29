@@ -1,0 +1,7 @@
+Explore the project in the current directory. I want to know:
+1. The pipeline from source text to IDE features: which crates run, in order.
+2. Where IDE diagnostics are implemented, and how many distinct diagnostic handlers exist.
+3. How many crates live under crates/.
+4. How many assist handlers ide-assists has.
+5. The three largest Rust source files by line count, and whether any look like candidates to split.
+Be concrete with file paths and numbers. Do not modify files, build, or run tests.

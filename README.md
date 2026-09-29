@@ -1,0 +1,208 @@
+# gander
+
+Summarize a file or stream at a glance: line count, size, detected format, and a
+sample of its contents. Every summary fits in a few lines, and `gander` never
+prompts for input.
+
+Named after "take a gander," English slang for a quick look.
+
+```console
+$ gander sales.csv
+sales.csv · 48,213 lines · 3.1 MiB · CSV (comma-delimited, with header)
+columns: date, customer, product, amount, status
+first:   2026-01-02,Acme Corp,Bolt,12.50,paid
+last:    2026-09-27,Beta LLC,Nut,3.10,pending
+```
+
+**Status:** early development. The interface may change before 1.0.
+
+## Compared to other tools
+
+`wc`, `head`, `tail` and `file` each answer one question. `gander` answers all
+four in one short summary, and it knows a bit about formats: it lists CSV columns
+and recognizes common log types.
+
+In a pipeline, `pv` shows how fast data is moving. `gander` shows that too, plus
+what the data actually is, and passes it along unchanged.
+
+## Installation
+
+```sh
+cargo install --git https://github.com/ErickJ3/gander
+```
+
+This installs the `gander` binary.
+
+## Usage
+
+### Files
+
+Inspect one or more files. Summaries go to stdout.
+
+```sh
+gander access.log
+gander data/*.json
+```
+
+### End of a pipeline
+
+When input is piped in and stdout is a terminal, `gander` prints only the summary,
+so it's safe to use on large outputs:
+
+```console
+$ curl -s https://api.example.com/orders | gander
+stdin · 1 line · 842 KiB · JSON
+first: {"orders":[{"id":1,"customer":"Acme Corp","items":[{"product":"Bolt","qty":40,"price":12.50},{"prod…
+```
+
+### Between pipeline stages
+
+Put `gander` between stages to see how much data makes it through each one.
+Input passes through to stdout byte for byte, and the summary goes to stderr
+when that stage's input ends. Since end-of-input flows down the pipeline,
+summaries normally appear in pipeline order:
+
+```console
+$ cat access.log | gander -L input | grep " 500 " | gander -L grep | wc -l
+[input] 1,204,332 lines · 187 MiB
+[grep] 0 lines
+0
+```
+
+Without `-L`, summaries are labeled `[stdin]`, so label each instance when a
+pipeline has more than one.
+
+Use `-l` to follow a long-running stream:
+
+```console
+$ tail -f app.log | gander -l | grep ERROR
+[stdin] 18,402 lines · 2,310 lines/s · last: 2026-09-28T18:44:10 INFO request ok
+```
+
+When stderr is a terminal, the line updates in place. Otherwise `gander` prints a
+new plain line every 5 seconds, with no control characters.
+
+### Which mode runs
+
+| Invocation                                      | stdout               | stderr  |
+|-------------------------------------------------|----------------------|---------|
+| `gander FILE...`                                | summaries            |         |
+| `cmd \| gander` (stdout is a terminal)          | summary              |         |
+| `cmd \| gander \| ...` or `cmd \| gander > out` | input, byte for byte | summary |
+| `cmd \| gander -`                               | summary              |         |
+
+`-` treats stdin like a file argument, so `gander` prints the summary and doesn't
+pass the input through. `-o FILE` writes the summary to FILE instead.
+
+### When downstream stops early
+
+If the next stage stops reading early (`head`, `grep -m`), `gander` stops reading
+too, marks its summary as partial, and exits 0:
+
+```console
+$ yes | gander | head -1
+y
+[stdin] ≥ 32,768 lines · partial: downstream closed early
+```
+
+## Options
+
+```text
+-L, --label <NAME>    Label this instance's summary in a pipeline
+-n <N>                Sample N lines from the start and end [default: 1]
+-l, --live            Update the summary while input is still arriving
+    --json            Print the summary as JSON
+    --width <N>       Cut sample and column lines to N characters [default: 120]
+    --max-output <N>  Stop after N bytes of summaries; 0 means no limit [default: 16384]
+    --no-detect       Skip format detection
+    --if-empty        Print a summary only if the input is empty
+-o <FILE>             Write the summary to FILE
+-h, --help            Print help
+-V, --version         Print version
+```
+
+## Output
+
+Sizes use binary units (KiB, MiB, GiB). A line ends at `\n`, and a `\r` right
+before it counts as part of the line ending. A final line without a trailing
+newline still counts, so `gander` can report one more line than `wc -l`.
+
+Output stays bounded whatever the input. Sample lines and column lists are cut to
+`--width` (`… +380 more`), binary input never prints raw bytes, and once summaries
+reach `--max-output` bytes `gander` stops and reports how many inputs it skipped.
+`gander` uses colors and in-place updates only on a terminal. Set `NO_COLOR` to
+turn colors off.
+
+Counting lines means reading the whole input, so on very large files `gander`
+runs at roughly disk speed, like `wc -l`. Format detection and the first sample
+read only the first few KiB, and for regular files the last sample is read by
+seeking to the end.
+
+### JSON
+
+`--json` prints one object per input, one per line:
+
+```console
+$ gander --json sales.csv
+{"schema":1,"source":"sales.csv","partial":false,"lines":48213,"bytes":3251034,"format":"csv","delimiter":",","header":true,"columns":["date","customer","product","amount","status"],"first":["2026-01-02,Acme Corp,Bolt,12.50,paid"],"last":["2026-09-27,Beta LLC,Nut,3.10,pending"]}
+```
+
+The `schema` number goes up only on breaking changes. Minor releases may add fields but never
+remove or rename them.
+
+## Exit status
+
+With file arguments, `gander` exits 1 if any file can't be read (the others are
+still summarized). Reading stdin, it exits 0 unless reading the input or writing
+the summary fails. A closed stdout isn't an error, so `gander` never changes a
+pipeline's exit status, including under `set -o pipefail`.
+
+## Format detection
+
+`gander` recognizes JSON, JSON Lines, CSV, TSV, logfmt, YAML, XML,
+Apache/Nginx/syslog logs, columnar command output (`ps`, `df`, `ls -l`), and
+binary. Anything else is `text`. Detection looks at only the first few KiB, so it
+stays cheap on large inputs.
+
+## Using with AI agents
+
+`gander` suits coding agents. Its output is short plain text with a size cap, so
+an agent can check a file without `cat`-ing the whole thing into its context or
+making separate calls to `head`, `wc` and `tail`. It doesn't need a terminal
+either.
+
+Agents won't know `gander` exists unless you tell them. Add something like this
+to your `AGENTS.md` or `CLAUDE.md`:
+
+```markdown
+## Inspecting data
+Run `gander <file>` before opening data files or logs. It prints line count,
+size, format, CSV columns, and the first and last lines in a few lines of
+output. Use `gander -n 5 <file>` for more samples. In pipelines,
+`gander -L <name>` passes data through unchanged and reports on stderr how many
+lines reached that point.
+```
+
+For agents, prefer the plain text output over `--json`: it's shorter, and models
+read it fine. Keep `--json` for scripts.
+
+Samples are real lines from your data. If a file may contain secrets, remember
+that whatever `gander` prints is sent to the model provider along with the rest
+of the conversation.
+
+## Roadmap
+
+- Structural summaries: keys and types for JSON and JSON Lines, column types for
+  CSV/TSV, time range for logs.
+- Transparent decompression of gzip and zstd.
+- Optional masking of obvious secrets (API keys, tokens) in samples.
+- A fast estimate mode for very large files.
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+
+at your option.

@@ -3,6 +3,7 @@
 use crate::Status;
 use crate::config::{Config, Input, Style};
 use crate::error::Error;
+use crate::live;
 use crate::report;
 use gander_render::Budget;
 use gander_summary::Sampler;
@@ -42,11 +43,20 @@ pub(crate) fn run(config: &Config) -> Result<Status, Error> {
         Style::Text => 0,
         Style::Json => config.samples,
     };
-    let copied = copy(
-        io::stdin().lock(),
-        io::stdout().lock(),
-        Sampler::new(samples, false),
-    );
+    let sampler = Sampler::new(samples, false);
+    let copied = match config.live {
+        None => copy(io::stdin().lock(), io::stdout().lock(), sampler),
+        Some(live) => {
+            let mut reader =
+                live::spawn(live, label, config.width).map_err(|source| Error::Read {
+                    input: Input::Stdin,
+                    source,
+                })?;
+            let copied = copy(&mut reader, io::stdout().lock(), sampler);
+            reader.finish();
+            copied
+        }
+    };
     let (status, mut text) = match copied {
         Ok(Copied::Complete(sampler)) => {
             let count = sampler.count();

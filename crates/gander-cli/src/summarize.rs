@@ -3,6 +3,7 @@
 use crate::Status;
 use crate::config::{Config, Input, Style};
 use crate::error::Error;
+use crate::live;
 use crate::report;
 use gander_render::Admitted;
 use gander_render::Budget;
@@ -159,12 +160,23 @@ fn scan(input: &Input, config: &Config) -> io::Result<Summary> {
     match input {
         Input::Stdin => {
             let source = config.label.as_deref().unwrap_or("stdin");
-            gander_summary::scan(
+            let Some(live) = config.live else {
+                return gander_summary::scan(
+                    source.to_owned(),
+                    io::stdin().lock(),
+                    config.samples,
+                    config.detect,
+                );
+            };
+            let mut reader = live::spawn(live, source, config.width)?;
+            let scanned = gander_summary::scan(
                 source.to_owned(),
-                io::stdin().lock(),
+                &mut reader,
                 config.samples,
                 config.detect,
-            )
+            );
+            reader.finish();
+            scanned
         }
         Input::Path(path) => File::open(path).and_then(|f| {
             gander_summary::scan(path.display().to_string(), f, config.samples, config.detect)

@@ -80,11 +80,12 @@ fn if_empty_keeps_only_empty_inputs() {
 }
 
 #[test]
-fn live_is_still_refused() {
-    let out = gander(&["--json", "-l", "-"], b"a\n");
+fn live_is_refused() {
+    let out = gander(&["--json", "-l"], b"a\n");
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty());
-    assert_eq!(text(&out.stderr), "gander: --live is not implemented yet\n");
+    let err = text(&out.stderr);
+    assert!(err.contains("--live") && err.contains("--json"), "{err}");
 }
 
 #[test]

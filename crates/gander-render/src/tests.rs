@@ -347,6 +347,52 @@ fn partial_line() {
 }
 
 #[test]
+fn live_line() {
+    let count = Count::of(&b"x\n".repeat(18_402));
+    assert_eq!(
+        live(
+            "stdin",
+            count,
+            2_310,
+            Some(b"2026-09-28T18:44:10 INFO request ok"),
+            120
+        ),
+        "[stdin] 18,402 lines · 2,310 lines/s · last: 2026-09-28T18:44:10 INFO request ok"
+    );
+    assert_eq!(
+        live("stdin", Count::of(b"abc"), 0, None, 120),
+        "[stdin] 1 line · 0 lines/s"
+    );
+    let count = Count::of(&b"\n".repeat(1_204_332));
+    assert_eq!(
+        live("x", count, 1_204_332, None, 120),
+        "[x] 1,204,332 lines · 1,204,332 lines/s"
+    );
+}
+
+#[test]
+fn live_line_escapes_tabs_and_control_characters() {
+    assert_eq!(
+        live(
+            "g\te\x1bn",
+            Count::of(b"a\n"),
+            1,
+            Some(b"x\ty\x1b[0m\xff"),
+            120
+        ),
+        "[g\\te\\u{1b}n] 1 line · 1 lines/s · last: x\\ty\\u{1b}[0m\u{fffd}"
+    );
+}
+
+#[test]
+fn live_line_cut_to_width() {
+    let line = b"y".repeat(100);
+    let s = live("stdin", Count::of(b"a\n"), 0, Some(&line), 40);
+    assert_eq!(s.chars().count(), 40);
+    assert!(s.ends_with('…'));
+}
+
+#[test]
 fn skipped_notice_singular_and_plural() {
     assert_eq!(skipped(1), "… skipped 1 input (--max-output)\n");
     assert_eq!(skipped(3), "… skipped 3 inputs (--max-output)\n");

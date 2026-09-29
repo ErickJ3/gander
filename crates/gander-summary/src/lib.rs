@@ -153,6 +153,83 @@ impl Sampler {
     }
 }
 
+/// Tracks the last complete line of an input fed in chunks, keeping at most `cap` bytes of it.
+///
+/// A line is complete once its `\n` arrives; the ending, `\r\n` included, is not part of it.
+/// A line longer than `cap` keeps its first `cap` bytes, and a `\r` among them stays.
+///
+/// # Examples
+///
+/// ```
+/// use gander_summary::LastLine;
+///
+/// let mut last = LastLine::new(80);
+/// last.feed(b"one\r\ntw");
+/// last.feed(b"o\nthr");
+/// assert_eq!(last.get(), Some(&b"two"[..]));
+/// ```
+#[derive(Debug, Clone)]
+pub struct LastLine {
+    cap: usize,
+    last: Option<Vec<u8>>,
+    // One byte past `cap`, so a `\r` right after `cap` bytes can still be told from content.
+    open: Vec<u8>,
+    open_long: bool,
+}
+
+impl LastLine {
+    /// Returns a tracker that keeps at most `cap` bytes of the last complete line.
+    #[must_use]
+    pub fn new(cap: usize) -> Self {
+        Self {
+            cap,
+            last: None,
+            open: Vec::new(),
+            open_long: false,
+        }
+    }
+
+    /// Adds the next chunk of input.
+    pub fn feed(&mut self, chunk: &[u8]) {
+        let Some(end) = chunk.iter().rposition(|&b| b == b'\n') else {
+            self.push(chunk);
+            return;
+        };
+        let body = &chunk[..end];
+        match body.iter().rposition(|&b| b == b'\n') {
+            Some(start) => {
+                self.open.clear();
+                self.open_long = false;
+                self.push(&body[start + 1..]);
+            }
+            None => self.push(body),
+        }
+        let mut line = std::mem::take(&mut self.open);
+        if !self.open_long && line.last() == Some(&b'\r') {
+            line.pop();
+        }
+        line.truncate(self.cap);
+        if let Some(mut old) = self.last.replace(line) {
+            old.clear();
+            self.open = old;
+        }
+        self.open_long = false;
+        self.push(&chunk[end + 1..]);
+    }
+
+    /// Returns the last complete line without its ending, or `None` while no line is complete.
+    #[must_use]
+    pub fn get(&self) -> Option<&[u8]> {
+        self.last.as_deref()
+    }
+
+    fn push(&mut self, bytes: &[u8]) {
+        let room = self.cap.saturating_add(1).saturating_sub(self.open.len());
+        self.open.extend_from_slice(&bytes[..bytes.len().min(room)]);
+        self.open_long |= bytes.len() > room;
+    }
+}
+
 /// Splits on `\n`, dropping a `\r` before it and the empty piece after a final `\n`.
 fn split_lines(b: &[u8]) -> impl DoubleEndedIterator<Item = &[u8]> {
     let b = b.strip_suffix(b"\n").unwrap_or(b);
@@ -259,5 +336,61 @@ mod tests {
         assert!(sampler.tail.is_empty());
         let s = sampler.finish("t".into());
         assert!(s.first.is_empty() && s.last.is_empty());
+    }
+
+    fn last(input: &[u8], cap: usize) -> Option<Vec<u8>> {
+        let mut l = LastLine::new(cap);
+        l.feed(input);
+        l.get().map(<[u8]>::to_vec)
+    }
+
+    #[test]
+    fn last_line_strips_crlf() {
+        assert_eq!(last(b"a\r\nb\r\n", 8).as_deref(), Some(&b"b"[..]));
+    }
+
+    #[test]
+    fn unterminated_line_is_not_the_last_line() {
+        assert_eq!(last(b"a\nbc", 8).as_deref(), Some(&b"a"[..]));
+        assert_eq!(last(b"abc", 8), None);
+    }
+
+    #[test]
+    fn last_line_is_the_final_of_several_in_a_chunk() {
+        assert_eq!(last(b"a\nbb\nccc\nd", 8).as_deref(), Some(&b"ccc"[..]));
+    }
+
+    #[test]
+    fn chunking_does_not_change_the_last_line() {
+        for input in [
+            &b"a\r\nbb\r\nc"[..],
+            b"one\ntwo\n",
+            b"\r\n\r\n",
+            b"abcdef\r\n",
+        ] {
+            let whole = last(input, 4);
+            for at in 0..=input.len() {
+                let (a, b) = input.split_at(at);
+                let mut l = LastLine::new(4);
+                l.feed(a);
+                l.feed(b);
+                assert_eq!(
+                    l.get().map(<[u8]>::to_vec),
+                    whole,
+                    "{input:?} split at {at}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn long_line_keeps_its_first_cap_bytes() {
+        assert_eq!(last(b"abcdef\n", 3).as_deref(), Some(&b"abc"[..]));
+        assert_eq!(last(b"ab\rc\r\n", 3).as_deref(), Some(&b"ab\r"[..]));
+    }
+
+    #[test]
+    fn line_of_exactly_cap_bytes_strips_crlf() {
+        assert_eq!(last(b"abc\r\n", 3).as_deref(), Some(&b"abc"[..]));
     }
 }

@@ -80,9 +80,6 @@ pub enum UsageError {
     /// `-` was given while stdin is a terminal, and `gander` never prompts.
     #[error("stdin is a terminal; pipe data in instead")]
     StdinTerminal,
-    /// The named feature is not implemented yet.
-    #[error("{0} is not implemented yet")]
-    NotImplemented(&'static str),
     /// A `--glob` pattern is empty or invalid.
     #[error(transparent)]
     Glob(#[from] GlobError),

@@ -13,12 +13,13 @@
 mod config;
 mod error;
 mod init;
+mod live;
 mod logger;
 mod passthrough;
 mod report;
 mod summarize;
 use config::Mode;
-pub use config::{Config, Input, Style, Terminal};
+pub use config::{Config, Input, Live, Style, Terminal};
 pub use error::{Error, UsageError};
 pub use init::{InitTarget, init};
 pub use logger::{InvalidLogLevel, init_logger};

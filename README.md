@@ -81,8 +81,12 @@ $ cat access.log | gander -L input | grep " 500 " | gander -L grep | wc -l
 0
 ```
 
-`-l` follows a long-running stream. On a terminal the summary updates in place;
-elsewhere `gander` prints a plain line every 5 seconds:
+`-l` follows a long-running stream on stdin. On a terminal stderr one status line
+is redrawn in place every second and erased before the final summary; elsewhere
+`gander` prints a plain line every 5 seconds, only when input arrived since the
+last one, so an idle `tail -f` adds nothing to a log. Status lines are cut to
+`--width` (lower it for a narrow terminal) and do not count toward
+`--max-output`. `-l` refuses file arguments, `--json` and `--if-empty`.
 
 ```console
 $ tail -f app.log | gander -l | grep ERROR
@@ -179,6 +183,9 @@ The rules sit between `<!-- gander:start -->` and `<!-- gander:end -->`, and
 rerunning `gander init` refreshes them in place. Prefer plain text over `--json`
 for agents. Samples are real lines from your data, so whatever `gander` prints
 goes to the model provider.
+
+[`bench/`](bench/README.md) measures what the rules change for an agent (time, cost,
+tokens, accuracy) on a pinned public repo, so you can reproduce the numbers.
 
 ## Roadmap
 

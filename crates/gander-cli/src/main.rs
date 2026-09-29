@@ -5,7 +5,7 @@ mod cli;
 
 use clap::Parser;
 use cli::{Cli, Command, InitArgs};
-use gander_cli::{Config, Error, InitTarget, Input, Status, Style, Terminal, UsageError};
+use gander_cli::{Config, Error, InitTarget, Input, Live, Status, Style, Terminal, UsageError};
 use gander_tree::{Query, Selection};
 use std::env;
 use std::io::{self, IsTerminal, Write};
@@ -43,9 +43,6 @@ fn main() -> ExitCode {
 }
 
 fn summarize(cli: Cli) -> Result<Status, Error> {
-    if cli.live {
-        return Err(UsageError::NotImplemented("--live").into());
-    }
     let selection = if cli.glob.is_empty() {
         None
     } else {
@@ -67,6 +64,10 @@ fn summarize(cli: Cli) -> Result<Status, Error> {
             selection,
             top: cli.top,
         },
+        live: cli.live.then(|| match terminal(&io::stderr()) {
+            Terminal::Yes => Live::InPlace,
+            Terminal::No => Live::Lines,
+        }),
     })
 }
 

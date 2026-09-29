@@ -150,6 +150,32 @@ pub fn partial(label: &str, count: Count) -> String {
     )
 }
 
+/// Renders the `-l` status line, `[label] N lines · R lines/s · last: LINE`, cut to `width`
+/// characters and with no line ending. The `last:` part is left out when `last` is `None`.
+///
+/// Tabs are escaped too, unlike in samples: the line is redrawn in place on a terminal, where
+/// a tab would widen it past `width`.
+#[must_use]
+pub fn live(label: &str, count: Count, rate: u64, last: Option<&[u8]>, width: usize) -> String {
+    let lines = count.lines();
+    let mut s = format!(
+        "[{}] {} {} · {} lines/s",
+        escape_tabs(label.as_bytes()),
+        fmt_count(lines),
+        line_noun(lines),
+        fmt_count(rate)
+    );
+    if let Some(line) = last {
+        s += " · last: ";
+        s += &escape_tabs(line);
+    }
+    cut(s, width)
+}
+
+fn escape_tabs(raw: &[u8]) -> String {
+    escape(raw).replace('\t', "\\t")
+}
+
 /// Renders the notice written in place of summaries that exceed `--max-output`.
 #[must_use]
 pub fn skipped(inputs: usize) -> String {

@@ -116,6 +116,15 @@ pub fn is_binary(head: &[u8]) -> bool {
 
 /// Returns the format of an input that starts with `head`, trying the rules from the most
 /// specific to the most general. `whole` says `head` holds the entire input.
+///
+/// # Examples
+///
+/// ```
+/// use gander_detect::{Format, detect};
+///
+/// assert_eq!(detect(b"{\"a\":1}\n", true), Format::Json);
+/// assert_eq!(detect(b"a\0b", true), Format::Binary);
+/// ```
 #[must_use]
 pub fn detect(head: &[u8], whole: bool) -> Format {
     let head = &head[..head.len().min(WINDOW)];

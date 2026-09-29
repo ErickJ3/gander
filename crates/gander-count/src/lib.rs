@@ -39,6 +39,16 @@ impl Count {
     }
 
     /// Returns the count of `input` read as one chunk.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use gander_count::Count;
+    ///
+    /// let c = Count::of(b"one\r\ntwo");
+    /// assert_eq!(c.lines(), 2);
+    /// assert_eq!(c.bytes(), 8);
+    /// ```
     #[must_use]
     pub fn of(input: &[u8]) -> Self {
         let mut c = Self::default();

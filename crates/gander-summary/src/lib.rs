@@ -35,6 +35,18 @@ pub struct Summary {
 /// # Errors
 ///
 /// Returns the first read error other than [`io::ErrorKind::Interrupted`].
+///
+/// # Examples
+///
+/// ```
+/// use gander_summary::scan;
+///
+/// let s = scan("notes.txt".to_owned(), &b"a\nb\nc\n"[..], 1, false)?;
+/// assert_eq!(s.count.lines(), 3);
+/// assert_eq!(s.first, [b"a"]);
+/// assert_eq!(s.last, [b"c"]);
+/// # Ok::<(), std::io::Error>(())
+/// ```
 pub fn scan(source: String, mut r: impl Read, n: usize, detect: bool) -> io::Result<Summary> {
     let mut buf = vec![0; WINDOW];
     let mut sampler = Sampler::new(n, detect);

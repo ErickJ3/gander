@@ -348,6 +348,14 @@ fn clean(raw: &[u8], width: usize) -> String {
 
 /// Returns `raw` as lossy UTF-8 with every control character but tab escaped, so raw bytes
 /// never reach the terminal.
+///
+/// # Examples
+///
+/// ```
+/// use gander_render::escape;
+///
+/// assert_eq!(escape(b"a\x1b[0m\tb"), "a\\u{1b}[0m\tb");
+/// ```
 #[must_use]
 pub fn escape(raw: &[u8]) -> String {
     let mut s = String::new();

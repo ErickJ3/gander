@@ -7,5 +7,6 @@
 mod debug_logging;
 mod directory;
 mod helpers;
+mod init;
 mod passthrough;
 mod summarize;

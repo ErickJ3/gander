@@ -7,6 +7,7 @@
 mod config;
 mod count;
 mod error;
+mod init;
 mod logger;
 mod passthrough;
 mod render;
@@ -18,6 +19,7 @@ mod walk;
 use config::Mode;
 pub use config::{Config, Input, Terminal};
 pub use error::{Error, UsageError};
+pub use init::{InitTarget, init};
 pub use logger::{InvalidLogLevel, init_logger};
 
 /// How a run ended when no [`Error`] stopped it.

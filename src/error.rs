@@ -49,6 +49,28 @@ pub enum Error {
     /// Writing a summary failed.
     #[error("failed to write summary")]
     WriteSummary(#[source] io::Error),
+    /// The instructions file holds the gander markers in an arrangement `gander init` does not
+    /// edit; the file is unchanged.
+    #[error(
+        "{}: malformed gander block, expected one <!-- gander:start --> followed by one \
+         <!-- gander:end -->",
+        .path.display()
+    )]
+    MalformedBlock {
+        /// The instructions file.
+        path: PathBuf,
+    },
+    /// Writing the instructions file failed; the file is unchanged.
+    #[error("{}", .path.display())]
+    WriteInstructions {
+        /// The instructions file.
+        path: PathBuf,
+        /// Why writing it failed.
+        source: io::Error,
+    },
+    /// `gander init -g` could not determine the home directory.
+    #[error("cannot find a home directory for -g")]
+    NoHome,
 }
 
 impl Error {
@@ -162,6 +184,21 @@ mod tests {
                 Error::WriteSummary(io_error()),
                 "failed to write summary: boom",
             ),
+            (
+                Error::MalformedBlock {
+                    path: "CLAUDE.md".into(),
+                },
+                "CLAUDE.md: malformed gander block, expected one <!-- gander:start --> \
+                 followed by one <!-- gander:end -->",
+            ),
+            (
+                Error::WriteInstructions {
+                    path: "AGENTS.md".into(),
+                    source: io_error(),
+                },
+                "AGENTS.md: boom",
+            ),
+            (Error::NoHome, "cannot find a home directory for -g"),
         ];
         for (error, chain) in cases {
             assert_eq!(error.chain().to_string(), chain);

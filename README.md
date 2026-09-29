@@ -132,6 +132,50 @@ y
 [stdin] ≥ 32,768 lines · partial: downstream closed early
 ```
 
+### Agent instructions
+
+`gander init` writes a block of rules that make coding agents use `gander` into an
+agent instructions file. It never prompts and never reads stdin.
+
+```sh
+gander init            # ./CLAUDE.md
+gander init --agents   # ./AGENTS.md
+gander init -g         # ~/.claude/CLAUDE.md
+gander init --print    # stdout only, no file is read or written
+```
+
+The block sits between a `<!-- gander:start -->` line and a `<!-- gander:end -->`
+line. A missing file is created holding just the block. A file without the
+markers keeps every byte and gets the block appended after one blank line. A file
+with one start marker followed by one end marker gets the text between them
+replaced, and everything outside them kept, so running `gander init` again after
+an upgrade refreshes the rules. A file whose content would not change is not
+written. Parent directories are not created: `-g` needs `~/.claude/` to exist.
+
+Any other arrangement of the markers (one without the other, the end before the
+start, either one twice) leaves the file untouched and exits 1:
+
+```text
+gander: CLAUDE.md: malformed gander block, expected one <!-- gander:start --> followed by one <!-- gander:end -->
+```
+
+Writes go through a temporary file and a rename, so the file holds either its old
+or its new content. A symbolic link is followed and kept, and permission bits are
+kept.
+
+Each run prints one line, `PATH: ACTION`, where ACTION is `created`, `added`
+(block appended), `updated` (block replaced), or `unchanged`:
+
+```console
+$ gander init
+CLAUDE.md: created
+$ gander init
+CLAUDE.md: unchanged
+```
+
+`init` is a subcommand only as the first argument. To summarize a file named
+`init`, write `gander ./init`.
+
 ## Options
 
 ```text
@@ -146,6 +190,14 @@ y
 -o <FILE>             Write the summary to FILE
 -h, --help            Print help
 -V, --version         Print version
+```
+
+`gander init` takes at most one of:
+
+```text
+    --agents  Write ./AGENTS.md instead
+-g, --global  Write ~/.claude/CLAUDE.md instead
+    --print   Print the rules block to stdout and write no file
 ```
 
 ## Output
@@ -186,6 +238,11 @@ With file or directory arguments, `gander` exits 1 if any of them, or any entry
 inside a directory, can't be read (everything else is still summarized). Reading stdin, it exits 0 unless reading the input, passing it
 through to stdout, or writing the summary fails. A closed stdout isn't an error, so `gander` never changes a
 pipeline's exit status, including under `set -o pipefail`.
+
+`gander init` exits 0 on success, 1 when the target can't be read or written, its
+markers are malformed, or `-g` finds no home directory, and 2 for a usage error,
+such as two target flags or an extra argument. The target is unchanged whenever
+it exits non-zero.
 
 ## Debugging
 
@@ -228,17 +285,14 @@ an agent can check a file without `cat`-ing the whole thing into its context or
 making separate calls to `head`, `wc` and `tail`. It doesn't need a terminal
 either.
 
-Agents won't know `gander` exists unless you tell them. Add something like this
-to your `AGENTS.md` or `CLAUDE.md`:
+Agents won't know `gander` exists unless you tell them. Run `gander init` in a
+project (or `gander init --agents`, or `gander init -g` for every project) to add
+the rules to the agent's instructions file, and run it again to refresh them. For
+any other instructions file, paste the output of `gander init --print`.
 
-```markdown
-## Inspecting data
-Run `gander <file>` before opening data files or logs. It prints line count,
-size, format, CSV columns, and the first and last lines in a few lines of
-output. Use `gander -n 5 <file>` for more samples. In pipelines,
-`gander -L <name>` passes data through unchanged and reports on stderr how many
-lines reached that point.
-```
+The rules are worded as requirements (use `gander` to explore, not `ls`, `find`,
+`tree`, `wc`, `du` or `file`; run `gander` on a file before reading it, then read
+only the part you need), because a soft hint did not change what agents did.
 
 For agents, prefer the plain text output over `--json`: it's shorter, and models
 read it fine. Keep `--json` for scripts.

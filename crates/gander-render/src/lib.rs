@@ -16,11 +16,33 @@ use gander_summary::Summary;
 use gander_tree::{Body, ChildKind, Hidden, Listing, Totals};
 use std::ffi::OsStr;
 
-/// Renders a file summary: a header line ending in the format label, the `columns:` line of
-/// a table with a header, then the first and last samples. Binary input is the header alone,
-/// without a line count.
+/// Renders a file summary: the [`header`] line, the `columns:` line of a table with a
+/// header, then the first and last samples. Binary input is the header alone.
 #[must_use]
 pub fn summary(s: &Summary, width: usize) -> String {
+    let mut out = header(s);
+    if s.format == Format::Binary {
+        return out;
+    }
+    let pad = if let Some(names) = s.format.header() {
+        out += &columns(names, width);
+        "columns:".len()
+    } else {
+        "first:".len()
+    };
+    for (label, lines) in [("first:", &s.first), ("last:", &s.last)] {
+        for (i, l) in lines.iter().enumerate() {
+            let tag = if i == 0 { label } else { "" };
+            out += &format!("{tag:<pad$} {}\n", clean(l, width));
+        }
+    }
+    out
+}
+
+/// Returns the first line of a file summary: the source, line count and size, ending in the
+/// format label, or the source, size and `binary` for binary input.
+#[must_use]
+pub fn header(s: &Summary) -> String {
     let source = clean(s.source.as_bytes(), usize::MAX);
     let size = fmt_size(s.count.bytes());
     if s.format == Format::Binary {
@@ -37,18 +59,6 @@ pub fn summary(s: &Summary, width: usize) -> String {
         out += &label;
     }
     out.push('\n');
-    let pad = if let Some(names) = s.format.header() {
-        out += &columns(names, width);
-        "columns:".len()
-    } else {
-        "first:".len()
-    };
-    for (label, lines) in [("first:", &s.first), ("last:", &s.last)] {
-        for (i, l) in lines.iter().enumerate() {
-            let tag = if i == 0 { label } else { "" };
-            out += &format!("{tag:<pad$} {}\n", clean(l, width));
-        }
-    }
     out
 }
 
@@ -206,16 +216,7 @@ pub fn directory(
     width: usize,
     budget: &mut Budget,
 ) -> Admitted {
-    let name = clean(listing.name.as_bytes(), usize::MAX);
-    let slash = if name.ends_with('/') { "" } else { "/" };
-    let mut out = format!("{name}{slash} · ");
-    if let Some(patterns) = glob {
-        let patterns: Vec<String> = patterns.iter().map(|p| escape(p.as_bytes())).collect();
-        out += &patterns.join(" ");
-        out += " · ";
-    }
-    out += &totals(listing.totals);
-    out.push('\n');
+    let mut out = directory_title(listing, glob);
     if !budget.admit(out.len()) {
         return Admitted::Skipped;
     }
@@ -237,6 +238,43 @@ pub fn directory(
         }
         out += &line;
     }
+    end_with_footer(out, footer, budget)
+}
+
+/// Renders the totals of a directory summary: its header, with the `--glob` patterns in
+/// `glob` when given, then the hidden entries footer, admitting each line against `budget`
+/// under the rules of [`directory`].
+pub fn directory_header(
+    listing: &Listing,
+    glob: Option<&[String]>,
+    width: usize,
+    budget: &mut Budget,
+) -> Admitted {
+    let out = directory_title(listing, glob);
+    if !budget.admit(out.len()) {
+        return Admitted::Skipped;
+    }
+    let footer = hidden_footer(listing.hidden, &listing.hidden_names, width);
+    end_with_footer(out, footer, budget)
+}
+
+/// Returns the header line of a directory summary.
+fn directory_title(listing: &Listing, glob: Option<&[String]>) -> String {
+    let name = clean(listing.name.as_bytes(), usize::MAX);
+    let slash = if name.ends_with('/') { "" } else { "/" };
+    let mut out = format!("{name}{slash} · ");
+    if let Some(patterns) = glob {
+        let patterns: Vec<String> = patterns.iter().map(|p| escape(p.as_bytes())).collect();
+        out += &patterns.join(" ");
+        out += " · ";
+    }
+    out += &totals(listing.totals);
+    out.push('\n');
+    out
+}
+
+/// Appends `footer` to the admitted `out`, writing it even when it does not fit.
+fn end_with_footer(mut out: String, footer: Option<String>, budget: &mut Budget) -> Admitted {
     let Some(footer) = footer else {
         return Admitted::Complete(out);
     };

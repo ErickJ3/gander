@@ -1,4 +1,4 @@
-//! Query bodies: the largest selected files, and selected files grouped by directory.
+//! Query bodies: the selected files with the most lines, and selected files grouped by directory.
 //!
 //! Both folds take files as the walk reads them. Memory is bounded by the number of lines
 //! kept plus the number of directories holding selected files, never by the number of files.
@@ -20,7 +20,7 @@ pub(crate) const ROWS: usize = 20;
 pub struct Query {
     /// Files counted; every file the walk counts when absent.
     pub selection: Option<Selection>,
-    /// How many of the largest files to list instead of the usual body.
+    /// How many of the files with the most lines to list instead of the usual body.
     pub top: Option<NonZeroUsize>,
 }
 
@@ -34,19 +34,19 @@ impl Query {
 /// Selected files folded into the body of a query.
 #[derive(Debug)]
 pub struct Fold {
-    largest: Largest,
+    ranking: Ranking,
     /// Absent with `--top`, which always prints file lines.
     dirs: Option<Dirs>,
 }
 
 impl Fold {
-    /// Returns a fold that lists the `top` largest files, or without `top` the selected files
-    /// while they fit the usual rows, and groups of them beyond.
+    /// Returns a fold that lists the `top` files with the most lines, or without `top` the
+    /// selected files while they fit the usual rows, and groups of them beyond.
     #[must_use]
     pub fn new(top: Option<NonZeroUsize>) -> Self {
         Self {
             // One more than `ROWS` tells "at most `ROWS`" from "more".
-            largest: Largest::new(top.map_or(ROWS + 1, NonZeroUsize::get)),
+            ranking: Ranking::new(top.map_or(ROWS + 1, NonZeroUsize::get)),
             dirs: top.is_none().then(Dirs::default),
         }
     }
@@ -56,7 +56,7 @@ impl Fold {
         if let Some(dirs) = &mut self.dirs {
             dirs.add(path, delta);
         }
-        self.largest.push(Child {
+        self.ranking.push(Child {
             name: slash(path),
             kind,
         });
@@ -78,20 +78,20 @@ impl Fold {
     pub(crate) fn into_body(self, files: u64) -> Body {
         match self.dirs {
             Some(dirs) if files > ROWS as u64 => Body::Groups(dirs.groups()),
-            Some(_) | None => Body::Files(self.largest.into_sorted()),
+            Some(_) | None => Body::Files(self.ranking.into_sorted()),
         }
     }
 }
 
-/// The largest files seen, at most `cap` of them.
+/// The files ranked first so far, at most `cap` of them.
 #[derive(Debug)]
-struct Largest {
+struct Ranking {
     cap: usize,
     /// A min-heap, so the file to drop is on top.
     heap: BinaryHeap<Reverse<Ranked>>,
 }
 
-impl Largest {
+impl Ranking {
     fn new(cap: usize) -> Self {
         Self {
             cap,
@@ -110,7 +110,7 @@ impl Largest {
         }
     }
 
-    /// Returns the files by size descending, ties by path in byte order.
+    /// Returns the files in [`Ranked`] order, first listed first.
     fn into_sorted(self) -> Vec<Child> {
         self.heap
             .into_sorted_vec()
@@ -120,16 +120,16 @@ impl Largest {
     }
 }
 
-/// A file ordered so that greater means listed first: more bytes, then a smaller path.
+/// A file ordered so that greater means listed first: more lines, then more bytes, then a
+/// smaller path. Binary and unreadable files count 0 lines.
 #[derive(Debug)]
 struct Ranked(Child);
 
 impl Ord for Ranked {
     fn cmp(&self, other: &Self) -> Ordering {
         let (a, b) = (&self.0, &other.0);
-        a.kind
-            .bytes()
-            .cmp(&b.kind.bytes())
+        (a.kind.lines(), a.kind.bytes())
+            .cmp(&(b.kind.lines(), b.kind.bytes()))
             .then_with(|| b.name.as_encoded_bytes().cmp(a.name.as_encoded_bytes()))
     }
 }

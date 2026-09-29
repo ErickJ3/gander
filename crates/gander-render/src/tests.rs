@@ -618,3 +618,96 @@ fn group_lines_cut_by_the_budget_end_with_more_and_the_footer() {
         ))
     );
 }
+
+#[test]
+fn header_of_a_text_file() {
+    let s = scan("a.txt".into(), &b"a\nb\n"[..], 1, true).unwrap();
+    assert_eq!(header(&s), "a.txt · 2 lines · 4 B\n");
+}
+
+const S_CSV: &[u8] = b"date,customer,amount\n2026-01-02,Acme,12.50\n2026-01-03,Beta,3.10\n";
+
+#[test]
+fn header_of_a_table_keeps_its_format_label_only() {
+    let s = scan("s.csv".into(), S_CSV, 1, true).unwrap();
+    assert_eq!(
+        header(&s),
+        "s.csv · 3 lines · 64 B · CSV (comma-delimited, with header)\n"
+    );
+    assert!(summary(&s, 120).starts_with(&header(&s)));
+    assert_ne!(summary(&s, 120), header(&s));
+}
+
+#[test]
+fn header_of_a_binary_file() {
+    let s = scan("y.bin".into(), &b"\0\x01"[..], 1, true).unwrap();
+    assert_eq!(header(&s), "y.bin · 2 B · binary\n");
+}
+
+fn totals_only(listing: &Listing, glob: Option<&[&str]>, budget: &mut Budget) -> Admitted {
+    let glob: Option<Vec<String>> = glob.map(|g| g.iter().map(|p| (*p).to_owned()).collect());
+    directory_header(listing, glob.as_deref(), 120, budget)
+}
+
+#[test]
+fn directory_header_leaves_out_the_child_lines() {
+    let d = listing(
+        "d",
+        &[
+            ("sub/a.rs", b"//! alpha\n"),
+            ("sub/b.rs", b"b\nb\n"),
+            ("x.txt", b"\n\n  hello\n"),
+            ("y.bin", b"\0\x01"),
+        ],
+    );
+    assert_eq!(
+        totals_only(&d, None, &mut Budget::new(None)),
+        Admitted::Complete("d/ · 4 files · 6 lines · 26 B\n".to_owned())
+    );
+}
+
+#[test]
+fn directory_header_names_the_patterns() {
+    let q = queried(
+        "q",
+        None,
+        &[
+            ("a.ts", b"a\n"),
+            ("a.test.ts", b"t\n"),
+            ("lib/b.ts", b"b\nb\n"),
+            ("lib/_tests_/c.ts", b"c\n"),
+        ],
+    );
+    assert_eq!(
+        totals_only(&q, Some(&["*.ts"]), &mut Budget::new(None)),
+        Admitted::Complete("q/ · *.ts · 4 files · 5 lines · 10 B\n".to_owned())
+    );
+}
+
+#[test]
+fn directory_header_keeps_the_hidden_footer() {
+    let h = hiding(1, &[hidden(".env", false)]);
+    assert_eq!(
+        totals_only(&h, None, &mut Budget::new(None)),
+        Admitted::Complete("g/ · 1 file · 1 line · 2 B\n  … 1 hidden: .env\n".to_owned())
+    );
+}
+
+#[test]
+fn directory_header_refused_is_skipped() {
+    let d = listing("d", &[("f", b"x")]);
+    let mut budget = Budget::new(NonZeroUsize::new(5));
+    assert_eq!(totals_only(&d, None, &mut budget), Admitted::Skipped);
+    assert!(budget.admit(5));
+}
+
+#[test]
+fn directory_header_with_an_overflowing_footer_cuts() {
+    let header = "g/ · 1 file · 1 line · 2 B\n";
+    let mut budget = Budget::new(NonZeroUsize::new(header.len()));
+    assert_eq!(
+        totals_only(&hiding(1, &[hidden(".env", false)]), None, &mut budget),
+        Admitted::Cut(format!("{header}  … 1 hidden: .env\n"))
+    );
+    assert!(!budget.admit(1));
+}

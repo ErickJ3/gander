@@ -3,21 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::helpers::{arg, dir_with, gander, scratch, scratch_dir, text};
-
-/// The `q` fixture from the directory-query spec.
-fn q(name: &str) -> PathBuf {
-    dir_with(
-        name,
-        &[
-            ("a.ts", b"a\n"),
-            ("a.test.ts", b"t\n"),
-            ("lib/b.ts", b"b\nb\n"),
-            ("lib/_tests_/c.ts", b"c\n"),
-            ("notes.md", b"# n\n"),
-        ],
-    )
-}
+use crate::helpers::{arg, dir_with, g, gander, q, scratch, scratch_dir, text};
 
 #[test]
 fn invalid_pattern_exits_2_naming_glob() {
@@ -224,21 +210,6 @@ fn binary_file_line() {
     );
 }
 
-/// The `g` fixture from the directory-query spec.
-fn g(name: &str) -> PathBuf {
-    let mut files = vec![
-        "src/main.ts".to_owned(),
-        "src/features/f.ts".to_owned(),
-        "src/features/ai/deep/d1.ts".to_owned(),
-    ];
-    files.extend((1..=8).map(|i| format!("src/features/pay/p{i}.ts")));
-    files.extend((1..=6).map(|i| format!("src/features/ai/a{i}.ts")));
-    files.extend((1..=4).map(|i| format!("src/lib/l{i}.ts")));
-    let mut all: Vec<(&str, &[u8])> = files.iter().map(|p| (p.as_str(), &b"x\n"[..])).collect();
-    all.push(("README.md", b"# g\n"));
-    dir_with(name, &all)
-}
-
 #[test]
 fn largest_groups_are_split() {
     let d = g("query-groups");
@@ -299,6 +270,66 @@ fn largest_files_in_the_tree() {
             arg(&d)
         )
     );
+}
+
+/// The `k` fixture from the directory-query spec: more lines in fewer bytes.
+fn k(name: &str) -> PathBuf {
+    let wide = [[b'w'; 500].as_slice(), b"\n"].concat().repeat(2);
+    dir_with(
+        name,
+        &[("long.rs", &b"x\n".repeat(100)), ("wide.rs", &wide)],
+    )
+}
+
+#[test]
+fn lines_outrank_bytes() {
+    let d = k("query-lines-outrank-bytes");
+    assert_eq!(
+        stdout(&d, &["--top", "1"]),
+        format!(
+            "{}/ · 2 files · 102 lines · 1.2 KiB\n  long.rs  100 lines · 200 B · x\n",
+            arg(&d)
+        )
+    );
+}
+
+#[test]
+fn binary_files_rank_after_text_files_by_size() {
+    let mut img = vec![b'a'; 10_240];
+    img[0] = 0;
+    let n = dir_with(
+        "query-binary-rank",
+        &[
+            ("a.txt", b"a\n"),
+            ("img.png", &img),
+            ("small.png", &[0; 3_000]),
+        ],
+    );
+    assert_eq!(
+        stdout(&n, &["--top", "3"]),
+        format!(
+            "{}/ · 3 files · 1 line · 13 KiB\n  \
+             a.txt      1 line · 2 B · a\n  \
+             img.png    10 KiB · binary\n  \
+             small.png  2.9 KiB · binary\n",
+            arg(&n)
+        )
+    );
+}
+
+#[test]
+fn more_lines_listed_first() {
+    let d = k("query-more-lines-first");
+    let out = stdout(&d, &["--glob", "*.rs"]);
+    let names: Vec<&str> = body(&out)
+        .iter()
+        .filter_map(|l| l.split_whitespace().next())
+        .collect();
+    assert_eq!(
+        out.lines().next(),
+        Some(format!("{}/ · *.rs · 2 files · 102 lines · 1.2 KiB", arg(&d)).as_str())
+    );
+    assert_eq!(names, ["long.rs", "wide.rs"]);
 }
 
 #[test]

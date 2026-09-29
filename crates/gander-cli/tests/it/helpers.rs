@@ -147,3 +147,45 @@ pub(crate) fn text(bytes: &[u8]) -> &str {
 pub(crate) fn arg(path: &Path) -> &str {
     path.to_str().unwrap()
 }
+
+/// The `q` fixture from the directory-query spec.
+pub(crate) fn q(name: &str) -> PathBuf {
+    dir_with(
+        name,
+        &[
+            ("a.ts", b"a\n"),
+            ("a.test.ts", b"t\n"),
+            ("lib/b.ts", b"b\nb\n"),
+            ("lib/_tests_/c.ts", b"c\n"),
+            ("notes.md", b"# n\n"),
+        ],
+    )
+}
+
+/// The `g` fixture from the directory-query spec.
+pub(crate) fn g(name: &str) -> PathBuf {
+    let mut files = vec![
+        "src/main.ts".to_owned(),
+        "src/features/f.ts".to_owned(),
+        "src/features/ai/deep/d1.ts".to_owned(),
+    ];
+    files.extend((1..=8).map(|i| format!("src/features/pay/p{i}.ts")));
+    files.extend((1..=6).map(|i| format!("src/features/ai/a{i}.ts")));
+    files.extend((1..=4).map(|i| format!("src/lib/l{i}.ts")));
+    let mut all: Vec<(&str, &[u8])> = files.iter().map(|p| (p.as_str(), &b"x\n"[..])).collect();
+    all.push(("README.md", b"# g\n"));
+    dir_with(name, &all)
+}
+
+/// The `d` fixture from the directory-summary spec.
+pub(crate) fn mixed(name: &str) -> PathBuf {
+    dir_with(
+        name,
+        &[
+            ("sub/a.rs", b"//! alpha\n"),
+            ("sub/b.rs", b"b\nb\n"),
+            ("x.txt", b"\n\n  hello\n"),
+            ("y.bin", b"\0\x01"),
+        ],
+    )
+}

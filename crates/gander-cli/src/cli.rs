@@ -30,6 +30,10 @@ pub(crate) struct Cli {
     #[arg(short = 'l', long, conflicts_with_all = ["files", "json", "if_empty"])]
     pub(crate) live: bool,
 
+    /// Print only the header line of each summary
+    #[arg(short = 's', long, conflicts_with_all = ["top", "json"])]
+    pub(crate) totals: bool,
+
     /// Print the summary as JSON
     #[arg(long)]
     pub(crate) json: bool,
@@ -58,7 +62,7 @@ pub(crate) struct Cli {
     #[arg(long, value_name = "PATTERN")]
     pub(crate) glob: Vec<String>,
 
-    /// In directories, list the K largest files
+    /// In directories, list the K files with the most lines
     #[arg(long, value_name = "K")]
     pub(crate) top: Option<NonZeroUsize>,
 }

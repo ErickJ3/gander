@@ -54,8 +54,8 @@ name an entry to see it. A file with a NUL byte in its first 8 KiB is binary and
 adds no lines.
 
 `--glob PATTERN` (`.gitignore` syntax, repeatable, `!` excludes) counts only
-matching files and lists where they are. `--top K` lists the K largest files
-anywhere in the tree:
+matching files and lists where they are. `--top K` lists the K files with the
+most lines anywhere in the tree, binary files last:
 
 ```console
 $ gander web --glob '*.ts' --glob '!*.test.ts' --glob '!__tests__'
@@ -67,6 +67,19 @@ web/ · *.ts !*.test.ts !__tests__ · 4 files · 815 lines · 6.8 KiB
 ```
 
 Past 20 matches, lines group by directory (`D/*` counts files directly in `D`).
+
+`-s` prints only the header line of each summary, so counting several
+directories, or the files a pattern matches, takes one call:
+
+```console
+$ gander -s crates/gander-tree crates/gander-render
+crates/gander-tree/ · 10 files · 1,489 lines · 45 KiB
+crates/gander-render/ · 6 files · 1,844 lines · 54 KiB
+$ gander -s crates --glob '*.rs'
+crates/ · *.rs · 51 files · 10,364 lines · 314 KiB
+```
+
+It keeps the `… N hidden` footer and refuses `--top` and `--json`.
 
 ### Pipelines
 
@@ -112,6 +125,7 @@ under `set -o pipefail`.
 -L, --label <NAME>    Label this instance's summary in a pipeline
 -n <N>                Sample N lines from the start and end [default: 1]
 -l, --live            Update the summary while input is still arriving
+-s, --totals          Print only the header line of each summary
     --json            Print the summary as JSON
     --width <N>       Cut sample and column lines to N characters [default: 120]
     --max-output <N>  Stop after N bytes of summaries; 0 means no limit [default: 16384]
@@ -119,7 +133,7 @@ under `set -o pipefail`.
     --if-empty        Print a summary only if the input is empty
 -o <FILE>             Write the summary to FILE
     --glob <PATTERN>  In directories, count only files matching PATTERN; `!` excludes, repeatable
-    --top <K>         In directories, list the K largest files
+    --top <K>         In directories, list the K files with the most lines
 -h, --help            Print help
 -V, --version         Print version
 ```

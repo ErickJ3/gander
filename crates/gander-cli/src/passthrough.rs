@@ -40,7 +40,7 @@ pub(crate) fn run(config: &Config) -> Result<Status, Error> {
     let label = config.label.as_deref().unwrap_or("stdin");
     // Text output shows no samples, so it pays only for counting.
     let samples = match config.style {
-        Style::Text => 0,
+        Style::Text | Style::Totals => 0,
         Style::Json => config.samples,
     };
     let sampler = Sampler::new(samples, false);
@@ -65,7 +65,7 @@ pub(crate) fn run(config: &Config) -> Result<Status, Error> {
                 return Ok(Status::Complete);
             }
             let text = match config.style {
-                Style::Text => gander_render::passthrough(label, count),
+                Style::Text | Style::Totals => gander_render::passthrough(label, count),
                 Style::Json => gander_render::json::file(
                     &sampler.finish(label.to_owned()),
                     config.width,
@@ -85,7 +85,7 @@ pub(crate) fn run(config: &Config) -> Result<Status, Error> {
                 return Ok(Status::DownstreamClosed);
             }
             let text = match config.style {
-                Style::Text => gander_render::partial(label, sampler.count()),
+                Style::Text | Style::Totals => gander_render::partial(label, sampler.count()),
                 Style::Json => {
                     gander_render::json::file(&sampler.finish(label.to_owned()), config.width, true)
                 }
@@ -103,7 +103,7 @@ pub(crate) fn run(config: &Config) -> Result<Status, Error> {
     if !Budget::new(config.max_output).admit(text.len()) {
         log::debug!("{label}: summary refused by --max-output");
         text = match config.style {
-            Style::Text => gander_render::skipped(1),
+            Style::Text | Style::Totals => gander_render::skipped(1),
             Style::Json => gander_render::json::skipped(1),
         };
     }

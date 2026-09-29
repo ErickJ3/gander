@@ -2,6 +2,7 @@
 
 use crate::count::Count;
 use crate::detect::{WINDOW, is_binary};
+use crate::query::{Fold, Group};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -75,7 +76,7 @@ pub(crate) enum ChildKind {
 }
 
 impl ChildKind {
-    fn bytes(&self) -> u64 {
+    pub(crate) fn bytes(&self) -> u64 {
         match self {
             Self::Dir(totals) => totals.bytes,
             Self::Text { count, .. } => count.bytes(),
@@ -106,16 +107,29 @@ pub(crate) struct Tree {
     name: String,
     totals: Totals,
     children: BTreeMap<OsString, ChildKind>,
+    /// Takes every file and failure instead of `children` when a query is active.
+    fold: Option<Fold>,
     hidden: u64,
     hidden_names: Vec<Hidden>,
 }
 
-/// A walked directory with its children in display order.
+/// The lines after a directory summary's header.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Body {
+    /// One line per direct child, without a query.
+    Children(Vec<Child>),
+    /// One line per file, named by its path relative to the argument.
+    Files(Vec<Child>),
+    /// One line per group of selected files.
+    Groups(Vec<Group>),
+}
+
+/// A walked directory with its body in display order.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Listing {
     pub(crate) name: String,
     pub(crate) totals: Totals,
-    pub(crate) children: Vec<Child>,
+    pub(crate) body: Body,
     /// Entries anywhere in the tree the walk skipped as hidden or ignored.
     pub(crate) hidden: u64,
     /// The skipped direct children, names without a leading `.` first, each group by bytes.
@@ -128,8 +142,17 @@ impl Tree {
             name,
             totals: Totals::default(),
             children: BTreeMap::new(),
+            fold: None,
             hidden: 0,
             hidden_names: Vec::new(),
+        }
+    }
+
+    /// Returns a tree whose body is the query body `fold` builds.
+    pub(crate) fn with_fold(name: String, fold: Fold) -> Self {
+        Self {
+            fold: Some(fold),
+            ..Self::new(name)
         }
     }
 
@@ -150,13 +173,6 @@ impl Tree {
             unreadable: 0,
         };
         self.totals += delta;
-        let Some((name, nested)) = split(path) else {
-            return;
-        };
-        if nested {
-            self.add_to_dir(name, delta);
-            return;
-        }
         let kind = if binary {
             ChildKind::Binary {
                 bytes: file.count.bytes(),
@@ -167,11 +183,25 @@ impl Tree {
                 hint: hint(&file.head).map(<[u8]>::to_vec),
             }
         };
-        self.children.insert(name.to_owned(), kind);
+        if let Some(fold) = &mut self.fold {
+            fold.record(path, kind, delta);
+            return;
+        }
+        let Some((name, nested)) = split(path) else {
+            return;
+        };
+        if nested {
+            self.add_to_dir(name, delta);
+        } else {
+            self.children.insert(name.to_owned(), kind);
+        }
     }
 
     /// Adds the directory at `path`, relative to the root, so an empty one still gets a line.
     pub(crate) fn record_dir(&mut self, path: &Path) {
+        if self.fold.is_some() {
+            return;
+        }
         if let Some((name, _)) = split(path) {
             self.add_to_dir(name, Totals::default());
         }
@@ -184,6 +214,10 @@ impl Tree {
             ..Totals::default()
         };
         self.totals += delta;
+        if let Some(fold) = &mut self.fold {
+            fold.fail(path);
+            return;
+        }
         let Some((name, nested)) = split(path) else {
             return;
         };
@@ -205,21 +239,13 @@ impl Tree {
         }
     }
 
-    /// Returns the listing: directories first, then files, each by size descending, ties by
-    /// name.
+    /// Returns the listing: the query body when a query is active, otherwise directories
+    /// first, then files, each by size descending, ties by name.
     pub(crate) fn into_sorted(self) -> Listing {
-        let mut children: Vec<Child> = self
-            .children
-            .into_iter()
-            .map(|(name, kind)| Child { name, kind })
-            .collect();
-        // BTreeMap order is by name, and the sort is stable, so ties stay by name.
-        children.sort_by_key(|c| {
-            (
-                !matches!(c.kind, ChildKind::Dir(_)),
-                Reverse(c.kind.bytes()),
-            )
-        });
+        let body = match self.fold {
+            Some(fold) => fold.into_body(self.totals.files),
+            None => Body::Children(sorted(self.children)),
+        };
         let mut hidden_names = self.hidden_names;
         hidden_names.sort_by(|a, b| {
             let (a, b) = (a.name.as_encoded_bytes(), b.name.as_encoded_bytes());
@@ -228,11 +254,26 @@ impl Tree {
         Listing {
             name: self.name,
             totals: self.totals,
-            children,
+            body,
             hidden: self.hidden,
             hidden_names,
         }
     }
+}
+
+fn sorted(children: BTreeMap<OsString, ChildKind>) -> Vec<Child> {
+    let mut children: Vec<Child> = children
+        .into_iter()
+        .map(|(name, kind)| Child { name, kind })
+        .collect();
+    // BTreeMap order is by name, and the sort is stable, so ties stay by name.
+    children.sort_by_key(|c| {
+        (
+            !matches!(c.kind, ChildKind::Dir(_)),
+            Reverse(c.kind.bytes()),
+        )
+    });
+    children
 }
 
 /// Returns the direct child `path` belongs to and whether `path` lies below it, or `None`

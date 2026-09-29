@@ -1,6 +1,7 @@
 //! Unit tests for tree totals, child order, hints, and binary detection.
 
 use super::*;
+use std::num::NonZeroUsize;
 
 fn file(content: &[u8]) -> Scanned {
     scan(content).unwrap()
@@ -15,9 +16,15 @@ fn totals(files: u64, lines: u64, bytes: u64, unreadable: u64) -> Totals {
     }
 }
 
+fn children(listing: &Listing) -> &[Child] {
+    let Body::Children(children) = &listing.body else {
+        unreachable!("expected child lines, got {:?}", listing.body);
+    };
+    children
+}
+
 fn child(listing: &Listing, name: &str) -> ChildKind {
-    listing
-        .children
+    children(listing)
         .iter()
         .find(|c| c.name == name)
         .map(|c| c.kind.clone())
@@ -25,8 +32,7 @@ fn child(listing: &Listing, name: &str) -> ChildKind {
 }
 
 fn names(listing: &Listing) -> Vec<&OsStr> {
-    listing
-        .children
+    children(listing)
         .iter()
         .map(|c| c.name.as_os_str())
         .collect()
@@ -94,7 +100,7 @@ fn nested_file_counts_in_its_top_level_child() {
     assert_eq!(listing.totals, totals(2, 3, 14, 0));
     assert_eq!(child(&listing, "sub"), ChildKind::Dir(totals(2, 3, 14, 0)));
     assert_eq!(child(&listing, "empty"), ChildKind::Dir(Totals::default()));
-    assert_eq!(listing.children.len(), 2);
+    assert_eq!(children(&listing).len(), 2);
 }
 
 #[test]
@@ -186,4 +192,33 @@ fn hidden_names_sort_dotless_first_then_by_bytes() {
             hidden(".git", true),
         ]
     );
+}
+
+#[test]
+fn query_without_top_switches_at_twenty_files() {
+    let fill = |n: usize| {
+        let mut tree = Tree::with_fold("d".to_owned(), Fold::new(None));
+        for i in 0..n {
+            tree.record(Path::new(&format!("s{i:02}/x.ts")), &file(b"x\n"));
+        }
+        tree.into_sorted().body
+    };
+    assert!(matches!(fill(20), Body::Files(files) if files.len() == 20));
+    assert!(matches!(fill(21), Body::Groups(groups) if groups.len() == 21));
+}
+
+#[test]
+fn query_keeps_totals_and_ignores_empty_directories() {
+    let mut tree = Tree::with_fold("d".to_owned(), Fold::new(NonZeroUsize::new(1)));
+    tree.record_dir(Path::new("empty"));
+    tree.record(Path::new("a/b.ts"), &file(b"b\nb\n"));
+    tree.record(Path::new("c.ts"), &file(b"c\n"));
+    tree.fail(Path::new("locked.ts"));
+    let listing = tree.into_sorted();
+    assert_eq!(listing.totals, totals(2, 3, 6, 1));
+    let Body::Files(files) = listing.body else {
+        unreachable!("expected file lines");
+    };
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].name, "a/b.ts");
 }

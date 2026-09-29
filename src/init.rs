@@ -151,6 +151,9 @@ size-capped summary of any directory or file.
   `gander <file>` shows a file's line count, size, and first and last lines.
 - Do not use `ls`, `find`, `tree`, `wc`, `du` or `file` to explore. `gander` answers the same
   questions in one short call.
+- To count and locate files by pattern, use `gander <dir> --glob 'PATTERN'` instead of `find`
+  and `wc`. `--glob` repeats and a leading `!` excludes: `--glob '*.rs' --glob '!tests'`. For
+  the largest files anywhere in the tree, use `gander <dir> --top K`.
 - Run `gander <file>` before reading a file. Then read only the part you need with
   `grep -n PATTERN <file>` or `sed -n 'START,ENDp' <file>` instead of the whole file.
 - Use `gander -n 5 <file>` for more sample lines from each end.

@@ -11,17 +11,20 @@ mod error;
 mod init;
 mod logger;
 mod passthrough;
+mod query;
 mod render;
 mod report;
+mod selection;
 mod summarize;
 mod summary;
 mod tree;
 mod walk;
 use config::Mode;
-pub use config::{Config, Input, Style, Terminal};
+pub use config::{Config, Input, Query, Style, Terminal};
 pub use error::{Error, UsageError};
 pub use init::{InitTarget, init};
 pub use logger::{InvalidLogLevel, init_logger};
+pub use selection::Selection;
 
 /// How a run ended when no [`Error`] stopped it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -4,6 +4,7 @@ use crate::config::{Config, Input, Style};
 use crate::error::Error;
 use crate::render::{self, Admitted};
 use crate::report::{self, Budget};
+use crate::selection::Selection;
 use crate::summary::{self, Summary};
 use crate::{Status, walk};
 use std::fs::{self, File};
@@ -107,7 +108,7 @@ fn directory(
     budget: &mut Budget,
     status: &mut Status,
 ) -> Option<Admitted> {
-    let walked = match walk::walk(path) {
+    let walked = match walk::walk(path, &config.query) {
         Ok(walked) => walked,
         Err(source) => {
             fail(
@@ -133,9 +134,10 @@ fn directory(
     if config.if_empty && listing.totals.bytes > 0 {
         return None;
     }
+    let glob = config.query.selection.as_ref().map(Selection::patterns);
     Some(match config.style {
-        Style::Text => render::directory(&listing, config.width, budget),
-        Style::Json => render::json::directory(&listing, config.width, budget),
+        Style::Text => render::directory(&listing, glob, config.width, budget),
+        Style::Json => render::json::directory(&listing, glob, config.width, budget),
     })
 }
 

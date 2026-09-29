@@ -39,6 +39,8 @@ fn block_is_ascii_and_names_the_rules() {
         "--max-output 0",
         "--width",
         "hidden",
+        "--glob",
+        "--top",
     ] {
         assert!(BLOCK.contains(word), "{word} missing from BLOCK");
     }

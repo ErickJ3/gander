@@ -169,7 +169,7 @@ fn print_holds_the_required_wording() {
     ] {
         assert!(block.contains(&format!("`{word}")), "{word}");
     }
-    for word in ["--max-output 0", "--width", "hidden"] {
+    for word in ["--max-output 0", "--width", "hidden", "--glob", "--top"] {
         assert!(block.contains(word), "{word}");
     }
 }

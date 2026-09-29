@@ -156,9 +156,15 @@ fn scan(input: &Input, config: &Config) -> io::Result<Summary> {
     match input {
         Input::Stdin => {
             let source = config.label.as_deref().unwrap_or("stdin");
-            summary::scan(source.to_owned(), io::stdin().lock(), config.samples)
+            summary::scan(
+                source.to_owned(),
+                io::stdin().lock(),
+                config.samples,
+                config.detect,
+            )
         }
-        Input::Path(path) => File::open(path)
-            .and_then(|f| summary::scan(path.display().to_string(), f, config.samples)),
+        Input::Path(path) => File::open(path).and_then(|f| {
+            summary::scan(path.display().to_string(), f, config.samples, config.detect)
+        }),
     }
 }

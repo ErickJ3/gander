@@ -1,0 +1,5 @@
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/nvme0n1p2  468G  201G  244G  46% /
+tmpfs            16G  128M   16G   1% /tmp
+/dev/nvme0n1p1 1022M  312M  711M  31% /boot
+tmpfs           3.2G   56K  3.2G   1% /run/user/1000

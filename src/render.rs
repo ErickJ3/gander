@@ -1,6 +1,7 @@
 //! Every user-facing summary string, built from counts and samples.
 
 use crate::count::Count;
+use crate::detect::{Delimited, Delimiter, Format};
 use crate::report::Budget;
 use crate::summary::Summary;
 use crate::tree::{ChildKind, Hidden, Listing, Totals};
@@ -8,23 +9,107 @@ use std::ffi::OsStr;
 
 pub(crate) mod json;
 
-/// Renders a file summary: a header line, then the first and last samples.
+/// Renders a file summary: a header line ending in the format label, the `columns:` line of
+/// a table with a header, then the first and last samples. Binary input is the header alone,
+/// without a line count.
 pub(crate) fn summary(s: &Summary, width: usize) -> String {
+    let source = clean(s.source.as_bytes(), usize::MAX);
+    let size = fmt_size(s.count.bytes());
+    if s.format == Format::Binary {
+        return format!("{source} · {size} · binary\n");
+    }
     let lines = s.count.lines();
     let mut out = format!(
-        "{} · {} {} · {}\n",
-        clean(s.source.as_bytes(), usize::MAX),
+        "{source} · {} {} · {size}",
         fmt_count(lines),
-        line_noun(lines),
-        fmt_size(s.count.bytes())
+        line_noun(lines)
     );
+    if let Some(label) = label(&s.format) {
+        out += " · ";
+        out += &label;
+    }
+    out.push('\n');
+    let pad = if let Some(names) = s.format.header() {
+        out += &columns(names, width);
+        "columns:".len()
+    } else {
+        "first:".len()
+    };
     for (label, lines) in [("first:", &s.first), ("last:", &s.last)] {
         for (i, l) in lines.iter().enumerate() {
             let tag = if i == 0 { label } else { "" };
-            out += &format!("{tag:<6} {}\n", clean(l, width));
+            out += &format!("{tag:<pad$} {}\n", clean(l, width));
         }
     }
     out
+}
+
+/// Returns the header label for `format`, or `None` for plain text.
+fn label(format: &Format) -> Option<String> {
+    let label = match format {
+        Format::Text => return None,
+        Format::Binary => "binary",
+        Format::Json => "JSON",
+        Format::JsonLines => "JSON Lines",
+        Format::Delimited(Delimited { delimiter, header }) => {
+            let header = if header.is_some() {
+                "with header"
+            } else {
+                "no header"
+            };
+            let name = match delimiter {
+                Delimiter::Tab => return Some(format!("TSV ({header})")),
+                Delimiter::Comma => "comma",
+                Delimiter::Semicolon => "semicolon",
+                Delimiter::Pipe => "pipe",
+            };
+            return Some(format!("CSV ({name}-delimited, {header})"));
+        }
+        Format::Logfmt => "logfmt",
+        Format::Yaml => "YAML",
+        Format::Xml => "XML",
+        Format::AccessLog => "access log",
+        Format::Syslog => "syslog",
+        Format::Columnar => "columnar",
+    };
+    Some(label.to_owned())
+}
+
+/// Returns the `columns:` line naming `names`.
+///
+/// Names are kept whole and added in order while the line, with the ` … +K more` it then
+/// needs, fits `width`; the first that does not fit stops the list.
+fn columns(names: &[Vec<u8>], width: usize) -> String {
+    let mut line = "columns:".to_owned();
+    let mut shown = 0;
+    for (i, name) in names.iter().enumerate() {
+        let name = escape(name);
+        let sep = if i == 0 { " " } else { ", " };
+        let suffix = more(names.len() - i - 1);
+        let len = [line.as_str(), sep, &name, &suffix]
+            .iter()
+            .map(|s| s.chars().count())
+            .sum::<usize>();
+        if len > width {
+            break;
+        }
+        line += sep;
+        line += &name;
+        shown += 1;
+    }
+    line += &more(names.len() - shown);
+    let mut line = cut(line, width);
+    line.push('\n');
+    line
+}
+
+/// Returns ` … +K more` for `k` names left out, or nothing when none are.
+fn more(k: usize) -> String {
+    if k == 0 {
+        String::new()
+    } else {
+        format!(" … +{} more", fmt_count(k as u64))
+    }
 }
 
 /// Renders the passthrough summary line, `[label] N lines · SIZE`, or `[label] 0 lines`

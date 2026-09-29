@@ -1,0 +1,19 @@
+# Service configuration
+service:
+  name: gander-api
+  port: 8080
+  tags:
+    - cli
+    - summary
+
+database:
+  host: localhost
+  "pool.size": 10
+  options: {timeout: 5, retries: 3}
+
+users:
+  - name: alice
+    roles: [admin, dev]
+  - name: bob
+    roles:
+      - dev

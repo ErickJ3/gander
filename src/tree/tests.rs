@@ -59,11 +59,11 @@ fn nul_marks_binary() {
 
 #[test]
 fn scan_keeps_only_the_head() {
-    let mut input = vec![b'a'; HEAD + BUF];
+    let mut input = vec![b'a'; WINDOW + BUF];
     input.push(0);
     let s = file(&input);
     assert_eq!(s.count.bytes(), input.len() as u64);
-    assert_eq!(s.head.len(), HEAD);
+    assert_eq!(s.head.len(), WINDOW);
     assert!(!is_binary(&s.head));
 }
 

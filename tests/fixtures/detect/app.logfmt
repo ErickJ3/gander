@@ -1,0 +1,4 @@
+time=2026-09-29T10:00:01Z level=info msg="server started" addr=:8080
+time=2026-09-29T10:00:02Z level=info msg="request ok" method=GET path=/api/users status=200 dur=3.2ms
+time=2026-09-29T10:00:02Z level=warn msg="slow query" query="select * from \"orders\"" dur=1.25s
+time=2026-09-29T10:00:03Z level=error msg="upstream failed" err= retry=true

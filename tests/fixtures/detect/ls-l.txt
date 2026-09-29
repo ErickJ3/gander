@@ -1,0 +1,7 @@
+total 48
+drwxr-xr-x  3 erick erick  4096 Sep 29 10:00 src
+drwxr-xr-x  2 erick erick  4096 Sep 29 09:58 tests
+-rw-r--r--  1 erick erick  1043 Sep 29 09:50 Cargo.toml
+-rw-r--r--@ 1 erick erick 20211 Sep 29 10:01 README.md
+lrwxrwxrwx  1 erick erick    11 Sep 29 09:40 latest -> README.md
+-rwxr-xr-x. 1 erick erick  8120 Sep 29 09:45 build.sh

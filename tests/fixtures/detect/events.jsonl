@@ -1,0 +1,5 @@
+{"ts":"2026-09-29T10:00:01Z","level":"info","event":"start","pid":812}
+{"ts":"2026-09-29T10:00:02Z","level":"info","event":"request","path":"/api/users","status":200}
+{"ts":"2026-09-29T10:00:02Z","level":"warn","event":"slow","path":"/api/orders","ms":1250}
+{"ts":"2026-09-29T10:00:03Z","level":"error","event":"request","path":"/api/pay","status":502,"tags":["upstream","retry"]}
+{"ts":"2026-09-29T10:00:05Z","level":"info","event":"stop","pid":812}

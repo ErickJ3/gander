@@ -6,6 +6,7 @@
 
 mod config;
 mod count;
+mod detect;
 mod error;
 mod init;
 mod logger;

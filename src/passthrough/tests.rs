@@ -53,7 +53,7 @@ impl Write for FailingWriter {
 fn copies_binary_and_unterminated_input_exactly() {
     let input = b"\0\xff\r\na\r\nlast";
     let mut out = Vec::new();
-    let copied = copy(&input[..], &mut out, Sampler::new(0)).unwrap();
+    let copied = copy(&input[..], &mut out, Sampler::new(0, false)).unwrap();
     assert_eq!(out, input);
     assert!(matches!(copied, Copied::Complete(s) if s.count() == Count::of(input)));
     assert_eq!(Count::of(input).lines(), 3);
@@ -63,7 +63,7 @@ fn copies_binary_and_unterminated_input_exactly() {
 fn copies_input_larger_than_the_buffer() {
     let input: Vec<u8> = (0..=255).cycle().take(5 * BUF + 7).collect();
     let mut out = Vec::new();
-    let copied = copy(&input[..], &mut out, Sampler::new(0)).unwrap();
+    let copied = copy(&input[..], &mut out, Sampler::new(0, false)).unwrap();
     assert!(out == input, "output differs from input");
     assert!(matches!(copied, Copied::Complete(s) if s.count() == Count::of(&input)));
 }
@@ -76,7 +76,7 @@ fn retries_an_interrupted_read() {
     };
     let mut out = Vec::new();
     assert!(matches!(
-        copy(reader, &mut out, Sampler::new(0)).unwrap(),
+        copy(reader, &mut out, Sampler::new(0, false)).unwrap(),
         Copied::Complete(s) if s.count() == Count::of(b"a\n")
     ));
     assert_eq!(out, b"a\n");
@@ -91,7 +91,7 @@ fn broken_pipe_is_downstream_closed_with_written_counts() {
         kind: io::ErrorKind::BrokenPipe,
     };
     assert!(matches!(
-        copy(&input[..], writer, Sampler::new(0)).unwrap(),
+        copy(&input[..], writer, Sampler::new(0, false)).unwrap(),
         Copied::DownstreamClosed(s) if s.count() == Count::of(&input[..BUF])
     ));
 }
@@ -104,7 +104,7 @@ fn other_write_errors_are_write_errors() {
         kind: io::ErrorKind::StorageFull,
     };
     assert!(matches!(
-        copy(&b"a\n"[..], writer, Sampler::new(0)),
+        copy(&b"a\n"[..], writer, Sampler::new(0, false)),
         Err(CopyError::Write(e)) if e.kind() == io::ErrorKind::StorageFull
     ));
 }
@@ -112,7 +112,7 @@ fn other_write_errors_are_write_errors() {
 #[test]
 fn read_errors_are_read_errors() {
     assert!(matches!(
-        copy(FailingReader, Vec::new(), Sampler::new(0)),
+        copy(FailingReader, Vec::new(), Sampler::new(0, false)),
         Err(CopyError::Read(e)) if e.to_string() == "disk gone"
     ));
 }
@@ -126,7 +126,8 @@ fn samples_cover_only_written_chunks() {
         room: BUF,
         kind: io::ErrorKind::BrokenPipe,
     };
-    let Ok(Copied::DownstreamClosed(sampler)) = copy(&input[..], writer, Sampler::new(1)) else {
+    let Ok(Copied::DownstreamClosed(sampler)) = copy(&input[..], writer, Sampler::new(1, false))
+    else {
         unreachable!("the writer closes after one chunk");
     };
     let s = sampler.finish("t".into());

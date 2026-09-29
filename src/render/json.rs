@@ -1,6 +1,7 @@
 //! Every `--json` line: one compact object per summary, with no raw control characters.
 
 use super::{Admitted, cut};
+use crate::detect::{Delimited, Delimiter, Format};
 use crate::report::Budget;
 use crate::summary::Summary;
 use crate::tree::{ChildKind, Listing};
@@ -18,10 +19,20 @@ struct File<'a> {
     partial: bool,
     lines: u64,
     bytes: u64,
-    /// Always `null` until format detection lands.
+    /// The detected format id; `null` for plain text and inputs not detected.
     format: Option<&'static str>,
+    /// Present only for CSV and TSV.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    table: Option<Table>,
     first: Vec<String>,
     last: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct Table {
+    delimiter: char,
+    header: bool,
+    columns: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -82,6 +93,11 @@ pub(crate) fn file(s: &Summary, width: usize, partial: bool) -> String {
             .map(|l| cut(String::from_utf8_lossy(l).into_owned(), width))
             .collect()
     };
+    let table = s.format.table().map(|t| Table {
+        delimiter: char::from(u8::from(t.delimiter)),
+        header: t.header.is_some(),
+        columns: t.header.as_deref().map(samples).unwrap_or_default(),
+    });
     to_line(&File {
         schema: SCHEMA,
         source: &s.source,
@@ -89,9 +105,29 @@ pub(crate) fn file(s: &Summary, width: usize, partial: bool) -> String {
         partial,
         lines: s.count.lines(),
         bytes: s.count.bytes(),
-        format: None,
+        format: format_id(&s.format),
+        table,
         first: samples(&s.first),
         last: samples(&s.last),
+    })
+}
+
+fn format_id(format: &Format) -> Option<&'static str> {
+    Some(match format {
+        Format::Text => return None,
+        Format::Binary => "binary",
+        Format::Json => "json",
+        Format::JsonLines => "jsonl",
+        Format::Delimited(Delimited { delimiter, .. }) => match delimiter {
+            Delimiter::Tab => "tsv",
+            Delimiter::Comma | Delimiter::Semicolon | Delimiter::Pipe => "csv",
+        },
+        Format::Logfmt => "logfmt",
+        Format::Yaml => "yaml",
+        Format::Xml => "xml",
+        Format::AccessLog => "access-log",
+        Format::Syslog => "syslog",
+        Format::Columnar => "columnar",
     })
 }
 

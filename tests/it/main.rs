@@ -5,6 +5,7 @@
 )]
 
 mod debug_logging;
+mod detect;
 mod directory;
 mod helpers;
 mod init;

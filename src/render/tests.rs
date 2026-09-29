@@ -289,12 +289,12 @@ fn header_refused_is_skipped() {
 
 #[test]
 fn summary_format() {
-    let s = scan("t".into(), &b"a,b\n1,2\n"[..], 1).unwrap();
+    let s = scan("t".into(), &b"a,b\n1,2\n"[..], 1, false).unwrap();
     assert_eq!(
         summary(&s, 120),
         "t · 2 lines · 8 B\nfirst: a,b\nlast:  1,2\n"
     );
-    let s = scan("t".into(), &b"x"[..], 1).unwrap();
+    let s = scan("t".into(), &b"x"[..], 1, false).unwrap();
     assert_eq!(summary(&s, 120), "t · 1 line · 1 B\nfirst: x\n");
 }
 
@@ -365,4 +365,88 @@ fn formats_numbers() {
     assert_eq!(fmt_size(1024), "1.0 KiB");
     assert_eq!(fmt_size(3_251_034), "3.1 MiB");
     assert_eq!(fmt_size(187 * 1024 * 1024), "187 MiB");
+}
+
+fn detected(input: &[u8], n: usize) -> Summary {
+    scan("t".into(), input, n, true).unwrap()
+}
+
+#[test]
+fn every_format_label() {
+    let table = |delimiter, header: bool| {
+        Format::Delimited(Delimited {
+            delimiter,
+            header: header.then(|| vec![b"a".to_vec()]),
+        })
+    };
+    let cases = [
+        (Format::Text, None),
+        (Format::Binary, Some("binary")),
+        (Format::Json, Some("JSON")),
+        (Format::JsonLines, Some("JSON Lines")),
+        (
+            table(Delimiter::Comma, true),
+            Some("CSV (comma-delimited, with header)"),
+        ),
+        (
+            table(Delimiter::Semicolon, false),
+            Some("CSV (semicolon-delimited, no header)"),
+        ),
+        (
+            table(Delimiter::Pipe, true),
+            Some("CSV (pipe-delimited, with header)"),
+        ),
+        (table(Delimiter::Tab, true), Some("TSV (with header)")),
+        (table(Delimiter::Tab, false), Some("TSV (no header)")),
+        (Format::Logfmt, Some("logfmt")),
+        (Format::Yaml, Some("YAML")),
+        (Format::Xml, Some("XML")),
+        (Format::AccessLog, Some("access log")),
+        (Format::Syslog, Some("syslog")),
+        (Format::Columnar, Some("columnar")),
+    ];
+    for (format, expected) in cases {
+        assert_eq!(label(&format).as_deref(), expected, "{format:?}");
+    }
+}
+
+#[test]
+fn csv_summary_layout() {
+    assert_eq!(
+        summary(&detected(b"a,b\n1,2\n3,4\n", 1), 120),
+        "t · 3 lines · 12 B · CSV (comma-delimited, with header)\n\
+         columns: a, b\n\
+         first:   1,2\n\
+         last:    3,4\n"
+    );
+}
+
+#[test]
+fn binary_summary_is_the_header_alone() {
+    assert_eq!(
+        summary(&detected(b"\0\x01\n", 3), 120),
+        "t · 3 B · binary\n"
+    );
+}
+
+#[test]
+fn columns_keep_whole_names_while_they_fit() {
+    let names: Vec<Vec<u8>> = (1..=50).map(|i| format!("c{i}").into_bytes()).collect();
+    assert_eq!(columns(&names, 30), "columns: c1, c2, c3 … +47 more\n");
+    assert_eq!(columns(&names[..3], 30), "columns: c1, c2, c3\n");
+}
+
+#[test]
+fn name_wider_than_the_width_is_left_out() {
+    let names = [b"a_very_long_column_name".to_vec(), b"b".to_vec()];
+    assert_eq!(columns(&names, 24), "columns: … +2 more\n");
+    assert_eq!(columns(&names, 10), "columns: …\n");
+}
+
+#[test]
+fn column_names_are_escaped() {
+    assert_eq!(
+        columns(&[b"a\x1b[31m".to_vec(), b"b".to_vec()], 120),
+        "columns: a\\u{1b}[31m, b\n"
+    );
 }

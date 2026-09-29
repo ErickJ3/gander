@@ -135,6 +135,15 @@ fn json_object_goes_to_stderr() {
 }
 
 #[test]
+fn json_passthrough_does_not_detect() {
+    let out = gander(&["--json"], b"a,b\n1,2\n");
+    assert_eq!(out.stdout, b"a,b\n1,2\n");
+    let o: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(o["format"], serde_json::Value::Null);
+    assert!(o.get("columns").is_none());
+}
+
+#[test]
 fn json_empty_input() {
     let out = gander(&["--json", "-L", "e"], b"");
     assert!(out.status.success());

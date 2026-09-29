@@ -48,6 +48,11 @@ pub(crate) fn walk(root: &Path) -> io::Result<Walked> {
                 Ok(file) => walked.tree.record(path, &file),
                 Err(source) => walked.fail(root, entry.path(), source),
             }
+        } else {
+            log::trace!(
+                "skipping {}: neither a regular file nor a directory",
+                entry.path().display()
+            );
         }
     }
     Ok(walked)
@@ -55,6 +60,7 @@ pub(crate) fn walk(root: &Path) -> io::Result<Walked> {
 
 impl Walked {
     fn fail(&mut self, root: &Path, path: &Path, source: io::Error) {
+        log::debug!("cannot read {}: {source}", path.display());
         self.tree.fail(relative(root, path));
         self.first_failure
             .get_or_insert_with(|| (path.to_path_buf(), source));

@@ -7,6 +7,7 @@
 mod config;
 mod count;
 mod error;
+mod logger;
 mod passthrough;
 mod render;
 mod report;
@@ -17,6 +18,7 @@ mod walk;
 use config::Mode;
 pub use config::{Config, Input, Terminal};
 pub use error::{Error, UsageError};
+pub use logger::{InvalidLogLevel, init_logger};
 
 /// How a run ended when no [`Error`] stopped it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -36,8 +38,25 @@ pub enum Status {
 /// Returns an [`Error`] for a usage error or a failure that stops the run. Unreadable
 /// file arguments do not stop it; they end it in [`Status::InputsFailed`].
 pub fn run(config: &Config) -> Result<Status, Error> {
-    match Mode::select(&config.inputs, config.stdin, config.stdout)? {
+    let mode = Mode::select(&config.inputs, config.stdin, config.stdout)?;
+    log::debug!(
+        "mode {}: stdin {} a terminal, stdout {} a terminal",
+        match mode {
+            Mode::Summarize(_) => "summarize",
+            Mode::Passthrough => "passthrough",
+        },
+        is(config.stdin),
+        is(config.stdout)
+    );
+    match mode {
         Mode::Summarize(inputs) => summarize::run(inputs, config),
         Mode::Passthrough => passthrough::run(config),
+    }
+}
+
+fn is(terminal: Terminal) -> &'static str {
+    match terminal {
+        Terminal::Yes => "is",
+        Terminal::No => "is not",
     }
 }

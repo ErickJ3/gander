@@ -6,11 +6,13 @@ use std::path::PathBuf;
 use std::{fmt, io};
 
 /// A failure that stops `gander`.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// The invocation itself is wrong; exit status 2.
-    Usage(UsageError),
+    #[error(transparent)]
+    Usage(#[from] UsageError),
     /// The `-o` file could not be created.
+    #[error("{}", .path.display())]
     CreateOutput {
         /// Path given to `-o`.
         path: PathBuf,
@@ -18,6 +20,7 @@ pub enum Error {
         source: io::Error,
     },
     /// An input could not be opened or read.
+    #[error("{input}")]
     Read {
         /// The input that failed.
         input: Input,
@@ -25,6 +28,11 @@ pub enum Error {
         source: io::Error,
     },
     /// Entries inside a directory argument could not be read; the rest was summarized.
+    #[error(
+        "{input}: {failed} {} could not be read, first: {}",
+        entry_noun(*.failed),
+        .first.display()
+    )]
     ReadTree {
         /// The directory argument.
         input: Input,
@@ -36,9 +44,11 @@ pub enum Error {
         source: io::Error,
     },
     /// Copying input to stdout failed for a reason other than a closed stdout.
-    WriteStdout(io::Error),
+    #[error("failed to write stdout")]
+    WriteStdout(#[source] io::Error),
     /// Writing a summary failed.
-    WriteSummary(io::Error),
+    #[error("failed to write summary")]
+    WriteSummary(#[source] io::Error),
 }
 
 impl Error {
@@ -49,72 +59,23 @@ impl Error {
     }
 }
 
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Usage(e) => e.fmt(f),
-            Self::CreateOutput { path, .. } => path.display().fmt(f),
-            Self::Read { input, .. } => input.fmt(f),
-            Self::ReadTree {
-                input,
-                failed,
-                first,
-                ..
-            } => {
-                let noun = if *failed == 1 { "entry" } else { "entries" };
-                write!(
-                    f,
-                    "{input}: {failed} {noun} could not be read, first: {}",
-                    first.display()
-                )
-            }
-            Self::WriteStdout(_) => f.write_str("failed to write stdout"),
-            Self::WriteSummary(_) => f.write_str("failed to write summary"),
-        }
-    }
-}
-
-impl StdError for Error {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        match self {
-            Self::Usage(_) => None,
-            Self::CreateOutput { source, .. }
-            | Self::Read { source, .. }
-            | Self::ReadTree { source, .. }
-            | Self::WriteStdout(source)
-            | Self::WriteSummary(source) => Some(source),
-        }
-    }
-}
-
-impl From<UsageError> for Error {
-    fn from(e: UsageError) -> Self {
-        Self::Usage(e)
-    }
+fn entry_noun(n: u64) -> &'static str {
+    if n == 1 { "entry" } else { "entries" }
 }
 
 /// An invocation `gander` refuses before reading any input.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum UsageError {
     /// No file arguments and stdin is a terminal.
+    #[error("no input (pass a FILE or pipe data in)")]
     NoInput,
     /// `-` was given while stdin is a terminal, and `gander` never prompts.
+    #[error("stdin is a terminal; pipe data in instead")]
     StdinTerminal,
     /// The named feature is not implemented yet.
+    #[error("{0} is not implemented yet")]
     NotImplemented(&'static str),
 }
-
-impl fmt::Display for UsageError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NoInput => f.write_str("no input (pass a FILE or pipe data in)"),
-            Self::StdinTerminal => f.write_str("stdin is a terminal; pipe data in instead"),
-            Self::NotImplemented(what) => write!(f, "{what} is not implemented yet"),
-        }
-    }
-}
-
-impl StdError for UsageError {}
 
 #[derive(Debug)]
 struct Chain<'a>(&'a Error);

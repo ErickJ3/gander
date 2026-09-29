@@ -126,14 +126,12 @@ fn unimplemented_flags_exit_2_and_copy_nothing() {
 
 #[cfg(unix)]
 mod unix {
+    use crate::helpers::{BIN, binary_fixture, command, gander, scratch, text, wait_with_timeout};
     use std::fs::{self, File, OpenOptions};
-    use std::process::Command;
-
-    use crate::helpers::{BIN, binary_fixture, gander, scratch, text, wait_with_timeout};
 
     #[test]
     fn unreadable_stdin_exits_1() {
-        let out = Command::new(BIN)
+        let out = command(BIN)
             .stdin(File::open("/").unwrap())
             .output()
             .unwrap();
@@ -145,7 +143,7 @@ mod unix {
     #[test]
     fn stdout_write_failure_exits_1() {
         let full = OpenOptions::new().write(true).open("/dev/full").unwrap();
-        let out = Command::new(BIN)
+        let out = command(BIN)
             .stdin(File::open(file_with(b"a\n")).unwrap())
             .stdout(full)
             .output()
@@ -171,7 +169,7 @@ mod unix {
         let script = format!(
             r#"set -o pipefail; yes | "$0" {args} | head -1; echo "gander=${{PIPESTATUS[1]}}""#
         );
-        let mut command = Command::new("bash");
+        let mut command = command("bash");
         command.args(["-c", &script, BIN, arg]);
         let out = wait_with_timeout(command);
         let (stdout, status) = text(&out.stdout).rsplit_once("gander=").unwrap();
@@ -256,7 +254,7 @@ mod unix {
     #[test]
     fn round_trip_through_cmp() {
         let fixture = file_with(&binary_fixture());
-        let mut command = Command::new("bash");
+        let mut command = command("bash");
         command.args([
             "-c",
             r#"cat "$1" | "$0" | cmp - "$1""#,

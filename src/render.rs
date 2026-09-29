@@ -150,7 +150,7 @@ fn clean(raw: &[u8], width: usize) -> String {
     cut(escape(raw), width)
 }
 
-fn escape(raw: &[u8]) -> String {
+pub(crate) fn escape(raw: &[u8]) -> String {
     let mut s = String::new();
     for c in String::from_utf8_lossy(raw).chars() {
         if c.is_control() && c != '\t' {

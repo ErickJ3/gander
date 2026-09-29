@@ -1,0 +1,280 @@
+//! JSON output: `--json` objects for files, stdin and directories, bounded and escaped.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use crate::helpers::{dir_with, gander, scratch, scratch_dir, text};
+
+fn file_with(name: &str, content: &[u8]) -> PathBuf {
+    let path = scratch(name);
+    fs::write(&path, content).unwrap();
+    path
+}
+
+fn arg(path: &Path) -> &str {
+    path.to_str().unwrap()
+}
+
+/// Returns `s` as a JSON string literal.
+fn quoted(s: &str) -> String {
+    serde_json::to_string(s).unwrap()
+}
+
+/// Parses each line of `out` as a JSON object.
+fn objects(out: &[u8]) -> Vec<Value> {
+    text(out)
+        .lines()
+        .map(|line| {
+            let value: Value = serde_json::from_str(line).unwrap();
+            assert!(value.is_object(), "{line}");
+            value
+        })
+        .collect()
+}
+
+/// Returns the only object `out` holds.
+fn object(out: &[u8]) -> Value {
+    let mut objects = objects(out);
+    assert_eq!(objects.len(), 1, "{}", text(out));
+    objects.remove(0)
+}
+
+#[test]
+fn two_files_print_one_object_each_in_order() {
+    let a = file_with("json-two-a.txt", b"a\n");
+    let b = file_with("json-two-b.txt", b"b\n");
+    let out = gander(&["--json", arg(&a), arg(&b)], b"");
+    assert!(out.status.success());
+    let objects = objects(&out.stdout);
+    assert_eq!(objects.len(), 2);
+    assert_eq!(objects[0]["source"], arg(&a));
+    assert_eq!(objects[1]["source"], arg(&b));
+    assert!(out.stderr.is_empty());
+}
+
+#[test]
+fn unreadable_file_prints_no_object_and_exits_1() {
+    let a = file_with("json-unreadable-a.txt", b"a\n");
+    let missing = "/nonexistent/gander/x";
+    let out = gander(&["--json", missing, arg(&a)], b"");
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(object(&out.stdout)["source"], arg(&a));
+    assert!(text(&out.stderr).starts_with(&format!("gander: {missing}: ")));
+}
+
+#[test]
+fn output_file_receives_the_object() {
+    let a = file_with("json-o-a.txt", b"a\n");
+    let sum = scratch("json-o-sum.json");
+    let out = gander(&["--json", "-o", arg(&sum), arg(&a)], b"");
+    assert!(out.status.success());
+    assert!(out.stdout.is_empty());
+    assert_eq!(object(&fs::read(&sum).unwrap())["source"], arg(&a));
+}
+
+#[test]
+fn if_empty_keeps_only_empty_inputs() {
+    let e = file_with("json-if-empty-e.txt", b"");
+    let a = file_with("json-if-empty-a.txt", b"a\n");
+    let out = gander(&["--json", "--if-empty", arg(&e), arg(&a)], b"");
+    assert!(out.status.success());
+    assert_eq!(object(&out.stdout)["source"], arg(&e));
+}
+
+#[test]
+fn live_is_still_refused() {
+    let out = gander(&["--json", "-l", "-"], b"a\n");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    assert_eq!(text(&out.stderr), "gander: --live is not implemented yet\n");
+}
+
+#[test]
+fn schema_comes_first() {
+    let a = file_with("json-schema-a.txt", b"a\n");
+    let out = gander(&["--json", arg(&a)], b"");
+    assert!(text(&out.stdout).starts_with(r#"{"schema":1,"#));
+}
+
+#[test]
+fn two_line_file_object() {
+    let a = file_with("json-exact-a.txt", b"a\nb\n");
+    let expected = format!(
+        r#"{{"schema":1,"source":{},"kind":"file","partial":false,"lines":2,"bytes":4,"format":null,"first":["a"],"last":["b"]}}"#,
+        quoted(arg(&a))
+    ) + "\n";
+    for args in [&["--json"][..], &["--json", "--no-detect"]] {
+        let out = gander(&[args, &[arg(&a)]].concat(), b"");
+        assert!(out.status.success());
+        assert_eq!(text(&out.stdout), expected, "{args:?}");
+    }
+}
+
+#[test]
+fn empty_file_object() {
+    let e = file_with("json-empty.txt", b"");
+    let o = object(&gander(&["--json", arg(&e)], b"").stdout);
+    assert_eq!(o["lines"], 0);
+    assert_eq!(o["bytes"], 0);
+    assert_eq!(o["first"], Value::Array(vec![]));
+    assert_eq!(o["last"], Value::Array(vec![]));
+}
+
+#[test]
+fn samples_follow_n_and_never_overlap() {
+    let out = gander(
+        &["--json", "-n", "3", "-L", "in", "-"],
+        b"a\r\nb\r\nc\r\nd\r\n",
+    );
+    assert!(out.status.success());
+    let o = object(&out.stdout);
+    assert_eq!(o["source"], "in");
+    assert_eq!(o["first"], serde_json::json!(["a", "b", "c"]));
+    assert_eq!(o["last"], serde_json::json!(["d"]));
+}
+
+#[test]
+fn unterminated_last_line_counts() {
+    let u = file_with("json-unterminated.txt", b"a\nb");
+    let o = object(&gander(&["--json", arg(&u)], b"").stdout);
+    assert_eq!(o["lines"], 2);
+    assert_eq!(o["bytes"], 3);
+}
+
+#[test]
+fn mixed_directory_object() {
+    let d = dir_with(
+        "json-dir-mixed",
+        &[
+            ("sub/a.rs", b"//! alpha\n"),
+            ("sub/b.rs", b"b\nb\n"),
+            ("x.txt", b"\n\n  hello\n"),
+            ("y.bin", b"\0\x01"),
+        ],
+    );
+    let expected = format!(
+        r#"{{"schema":1,"source":{},"kind":"directory","partial":false,"files":4,"lines":6,"bytes":26,"unreadable":0,"hidden":0,"children":[{{"name":"sub","kind":"directory","files":2,"lines":3,"bytes":14,"unreadable":0}},{{"name":"x.txt","kind":"file","lines":3,"bytes":10,"hint":"hello"}},{{"name":"y.bin","kind":"binary","bytes":2}}]}}"#,
+        quoted(arg(&d))
+    ) + "\n";
+    for n in ["1", "5"] {
+        let out = gander(&["--json", "-n", n, arg(&d)], b"");
+        assert!(out.status.success());
+        assert_eq!(text(&out.stdout), expected, "-n {n}");
+        assert!(out.stderr.is_empty());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_child_object() {
+    let d = dir_with(
+        "json-dir-locked",
+        &[("ok.txt", b"a\n"), ("locked.txt", b"b\n")],
+    );
+    crate::helpers::lock(&d.join("locked.txt"));
+    if fs::read(d.join("locked.txt")).is_ok() {
+        return; // root reads mode 000 files
+    }
+    let out = gander(&["--json", arg(&d)], b"");
+    assert_eq!(out.status.code(), Some(1));
+    let o = object(&out.stdout);
+    assert_eq!(o["unreadable"], 1);
+    assert!(
+        o["children"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!({"name": "locked.txt", "kind": "unreadable"}))
+    );
+}
+
+#[test]
+fn hidden_entries_are_counted() {
+    let h = dir_with("json-dir-hidden", &[("a.txt", b"a\n"), (".env", b"x\n")]);
+    let o = object(&gander(&["--json", arg(&h)], b"").stdout);
+    assert_eq!(o["hidden"], 1);
+    let children = o["children"].as_array().unwrap();
+    assert_eq!(children.len(), 1);
+    assert_eq!(children[0]["name"], "a.txt");
+}
+
+#[test]
+fn file_without_a_hint_has_null_hint() {
+    let d = dir_with("json-dir-no-hint", &[("blank.txt", b"\n  \n")]);
+    let o = object(&gander(&["--json", arg(&d)], b"").stdout);
+    assert_eq!(o["children"][0]["hint"], Value::Null);
+    assert!(text(&gander(&["--json", arg(&d)], b"").stdout).contains(r#""hint":null"#));
+}
+
+#[test]
+fn long_sample_is_cut_to_width() {
+    let w = file_with("json-width.txt", &[b'x'; 500]);
+    let o = object(&gander(&["--json", "--width", "10", arg(&w)], b"").stdout);
+    assert_eq!(o["first"], serde_json::json!(["xxxxxxxxx…"]));
+}
+
+#[test]
+fn control_characters_are_escaped() {
+    let c = file_with("json-control.txt", "\x1b[31mred\x7f\u{9b}\n".as_bytes());
+    let out = gander(&["--json", arg(&c)], b"");
+    let stdout = &out.stdout;
+    assert!(
+        text(stdout).contains(r#"["\u001b[31mred\u007f\u009b"]"#),
+        "{}",
+        text(stdout)
+    );
+    let (last, body) = stdout.split_last().unwrap();
+    assert_eq!(*last, b'\n');
+    assert!(!body.iter().any(|&b| b < 0x20 || b == 0x7f));
+    assert!(
+        !body
+            .windows(2)
+            .any(|w| w[0] == 0xc2 && (0x80..=0x9f).contains(&w[1]))
+    );
+    assert_eq!(object(stdout)["first"][0], "\x1b[31mred\x7f\u{9b}");
+}
+
+#[test]
+fn invalid_utf8_becomes_replacement_character() {
+    let b = file_with("json-invalid-utf8.txt", b"a\xffb\n");
+    let out = gander(&["--json", arg(&b)], b"");
+    assert!(text(&out.stdout).contains(r#""first":["a�b"]"#));
+    assert_eq!(object(&out.stdout)["first"][0], "a\u{fffd}b");
+}
+
+#[test]
+fn object_over_the_budget_is_replaced_by_the_skipped_line() {
+    let a = file_with("json-budget-a.txt", b"a\n");
+    let b = file_with("json-budget-b.txt", b"b\n");
+    let alone = |p: &Path| gander(&["--json", arg(p)], b"").stdout;
+    let (a_line, b_line) = (alone(&a), alone(&b));
+    let limit = (a_line.len() + b_line.len() - 1).to_string();
+    let out = gander(&["--json", "--max-output", &limit, arg(&a), arg(&b)], b"");
+    assert!(out.status.success());
+    assert_eq!(
+        text(&out.stdout),
+        format!("{}{{\"schema\":1,\"skipped\":1}}\n", text(&a_line))
+    );
+}
+
+#[test]
+fn directory_children_are_cut_with_a_more_count() {
+    let big = scratch_dir("json-dir-big");
+    for i in 0..1000 {
+        fs::write(big.join(format!("file-{i:04}.txt")), b"line\n").unwrap();
+    }
+    let a = file_with("json-dir-big-a.txt", b"a\n");
+    let out = gander(&["--json", "--max-output", "2000", arg(&big), arg(&a)], b"");
+    assert!(out.status.success());
+    let objects = objects(&out.stdout);
+    assert_eq!(objects.len(), 2, "{}", text(&out.stdout));
+    let kept = objects[0]["children"].as_array().unwrap().len() as u64;
+    let more = objects[0]["more"].as_u64().unwrap();
+    assert!(kept > 0 && more > 0);
+    assert_eq!(kept + more, 1000);
+    assert_eq!(objects[1], serde_json::json!({"schema": 1, "skipped": 1}));
+    let first = text(&out.stdout).lines().next().unwrap();
+    let more_key = format!(r#","more":{more}"#);
+    assert!(first.len() + 1 - more_key.len() <= 2000);
+}

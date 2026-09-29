@@ -26,6 +26,17 @@ pub struct Config {
     pub if_empty: bool,
     /// File that receives summaries instead of the default stream.
     pub output: Option<PathBuf>,
+    /// How summaries are written.
+    pub style: Style,
+}
+
+/// How summaries are written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Style {
+    /// Plain text for people.
+    Text,
+    /// One JSON object per input per line, for scripts.
+    Json,
 }
 
 /// One input to summarize.

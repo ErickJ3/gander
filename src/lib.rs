@@ -17,7 +17,7 @@ mod summary;
 mod tree;
 mod walk;
 use config::Mode;
-pub use config::{Config, Input, Terminal};
+pub use config::{Config, Input, Style, Terminal};
 pub use error::{Error, UsageError};
 pub use init::{InitTarget, init};
 pub use logger::{InvalidLogLevel, init_logger};

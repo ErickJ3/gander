@@ -1,23 +1,23 @@
 //! Passthrough mode: copy stdin to stdout unchanged, then summarize what passed.
 
-use crate::config::{Config, Input};
-use crate::count::Count;
+use crate::config::{Config, Input, Style};
 use crate::error::Error;
 use crate::report::{self, Budget};
+use crate::summary::Sampler;
 use crate::{Status, render};
 use std::io::{self, Read, Write};
 
 /// Bytes read and written per step.
 const BUF: usize = 64 * 1024;
 
-/// How a copy ended when neither side failed.
-#[derive(Debug, PartialEq, Eq)]
+/// How a copy ended when neither side failed, with the sampler fed every byte written.
+#[derive(Debug)]
 pub(crate) enum Copied {
     /// The reader hit end of input and everything was written and flushed.
-    Complete(Count),
+    Complete(Sampler),
     /// The writer's reader went away; counts are a lower bound, covering the whole chunks
     /// written before that.
-    DownstreamClosed(Count),
+    DownstreamClosed(Sampler),
 }
 
 /// A copy failure, split by side so the error names stdin or stdout.
@@ -36,25 +36,48 @@ pub(crate) enum CopyError {
 pub(crate) fn run(config: &Config) -> Result<Status, Error> {
     let mut out = report::destination(config.output.as_deref(), io::stderr().lock())?;
     let label = config.label.as_deref().unwrap_or("stdin");
-    let (status, mut text) = match copy(io::stdin().lock(), io::stdout().lock()) {
-        Ok(Copied::Complete(count)) => {
+    // Text output shows no samples, so it pays only for counting.
+    let samples = match config.style {
+        Style::Text => 0,
+        Style::Json => config.samples,
+    };
+    let copied = copy(
+        io::stdin().lock(),
+        io::stdout().lock(),
+        Sampler::new(samples),
+    );
+    let (status, mut text) = match copied {
+        Ok(Copied::Complete(sampler)) => {
+            let count = sampler.count();
             log::debug!("copy complete: {} bytes", count.bytes());
             if config.if_empty && count.bytes() > 0 {
                 return Ok(Status::Complete);
             }
-            (Status::Complete, render::passthrough(label, count))
+            let text = match config.style {
+                Style::Text => render::passthrough(label, count),
+                Style::Json => {
+                    render::json::file(&sampler.finish(label.to_owned()), config.width, false)
+                }
+            };
+            (Status::Complete, text)
         }
-        Ok(Copied::DownstreamClosed(count)) => {
+        Ok(Copied::DownstreamClosed(sampler)) => {
             log::debug!(
                 "stdout closed, copy stopped after at least {} bytes",
-                count.bytes()
+                sampler.count().bytes()
             );
             // `copy` writes only after reading bytes, so the input was not empty even when
-            // `count` is zero.
+            // the count is zero.
             if config.if_empty {
                 return Ok(Status::DownstreamClosed);
             }
-            (Status::DownstreamClosed, render::partial(label, count))
+            let text = match config.style {
+                Style::Text => render::partial(label, sampler.count()),
+                Style::Json => {
+                    render::json::file(&sampler.finish(label.to_owned()), config.width, true)
+                }
+            };
+            (Status::DownstreamClosed, text)
         }
         Err(CopyError::Read(source)) => {
             return Err(Error::Read {
@@ -66,7 +89,10 @@ pub(crate) fn run(config: &Config) -> Result<Status, Error> {
     };
     if !Budget::new(config.max_output).admit(text.len()) {
         log::debug!("{label}: summary refused by --max-output");
-        text = render::skipped(1);
+        text = match config.style {
+            Style::Text => render::skipped(1),
+            Style::Json => render::json::skipped(1),
+        };
     }
     match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
         Ok(()) => Ok(status),
@@ -78,13 +104,16 @@ pub(crate) fn run(config: &Config) -> Result<Status, Error> {
     }
 }
 
-/// Copies `reader` to `writer` byte for byte, counting what was written.
+/// Copies `reader` to `writer` byte for byte, feeding `sampler` what was written.
 ///
-/// Each chunk is written before it is counted, so counts never include bytes the writer
+/// Each chunk is written before it is fed, so counts never include bytes the writer
 /// refused. A `BrokenPipe` from the writer ends the copy as [`Copied::DownstreamClosed`].
-pub(crate) fn copy(mut reader: impl Read, mut writer: impl Write) -> Result<Copied, CopyError> {
+pub(crate) fn copy(
+    mut reader: impl Read,
+    mut writer: impl Write,
+    mut sampler: Sampler,
+) -> Result<Copied, CopyError> {
     let mut buf = vec![0; BUF];
-    let mut count = Count::default();
     loop {
         let k = match reader.read(&mut buf) {
             Ok(0) => break,
@@ -94,19 +123,19 @@ pub(crate) fn copy(mut reader: impl Read, mut writer: impl Write) -> Result<Copi
         };
         let chunk = &buf[..k];
         if let Err(e) = writer.write_all(chunk) {
-            return write_failed(e, count);
+            return write_failed(e, sampler);
         }
-        count.feed(chunk);
+        sampler.feed(chunk);
     }
     match writer.flush() {
-        Ok(()) => Ok(Copied::Complete(count)),
-        Err(e) => write_failed(e, count),
+        Ok(()) => Ok(Copied::Complete(sampler)),
+        Err(e) => write_failed(e, sampler),
     }
 }
 
-fn write_failed(e: io::Error, count: Count) -> Result<Copied, CopyError> {
+fn write_failed(e: io::Error, sampler: Sampler) -> Result<Copied, CopyError> {
     if e.kind() == io::ErrorKind::BrokenPipe {
-        Ok(Copied::DownstreamClosed(count))
+        Ok(Copied::DownstreamClosed(sampler))
     } else {
         Err(CopyError::Write(e))
     }

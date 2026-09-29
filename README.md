@@ -243,15 +243,51 @@ the same as `wc -l` over the tree; ignored build output is skipped.
 
 ### JSON
 
-`--json` prints one object per input, one per line:
+`--json` prints one object per input, one per line, wherever the text summary would go:
 
 ```console
+$ gander --json notes.txt
+{"schema":1,"source":"notes.txt","kind":"file","partial":false,"lines":2,"bytes":13,"format":null,"first":["buy milk"],"last":["call"]}
 $ gander --json sales.csv
-{"schema":1,"source":"sales.csv","partial":false,"lines":48213,"bytes":3251034,"format":"csv","delimiter":",","header":true,"columns":["date","customer","product","amount","status"],"first":["2026-01-02,Acme Corp,Bolt,12.50,paid"],"last":["2026-09-27,Beta LLC,Nut,3.10,pending"]}
+{"schema":1,"source":"sales.csv","kind":"file","partial":false,"lines":48213,"bytes":3251034,"format":"csv","delimiter":",","header":true,"columns":["date","customer","product","amount","status"],"first":["2026-01-02,Acme Corp,Bolt,12.50,paid"],"last":["2026-09-27,Beta LLC,Nut,3.10,pending"]}
 ```
 
+`format` is `null` when no format was detected, and always with `--no-detect`.
+`delimiter`, `header` and `columns` appear only for CSV and TSV.
+
+A directory gets one object with the tree totals, `hidden` counting the hidden or ignored
+entries, and one child per direct child, whose `kind` is `directory`, `file`, `binary` or
+`unreadable`. `hint` is `null` for a file with no non-blank line:
+
+```console
+$ gander --json src
+{"schema":1,"source":"src","kind":"directory","partial":false,"files":3,"lines":120,"bytes":3900,"unreadable":0,"hidden":1,"children":[{"name":"render","kind":"directory","files":1,"lines":60,"bytes":2000,"unreadable":0},{"name":"main.rs","kind":"file","lines":60,"bytes":1800,"hint":"//! Command-line entry point."},{"name":"logo.png","kind":"binary","bytes":100}]}
+```
+
+Between pipeline stages the object goes to stderr, or to `-o FILE`, when input ends. It has
+the file shape, and `-n` and `--width` shape its samples. When the downstream reader closed
+early, `partial` is `true` and `lines` and `bytes` are lower bounds:
+
+```console
+$ yes | gander --json | head -1
+y
+{"schema":1,"source":"stdin","kind":"file","partial":true,"lines":32768,"bytes":65536,"format":null,"first":["y"],"last":["y"]}
+```
+
+Samples and hints are cut to `--width`, bytes that are not UTF-8 become `�`, and every control
+character is written as a `\uXXXX` escape, so the only raw control byte is the `\n` ending each
+line. Each object is admitted against `--max-output` whole. A directory that does not fit keeps
+the children that do, followed by `"more":N`. Objects that do not fit are replaced by one line
+counting them:
+
+```console
+{"schema":1,"skipped":2}
+```
+
+Errors stay plain text on stderr, and exit statuses are the same as without `--json`.
+
 The `schema` number goes up only on breaking changes. Minor releases may add fields but never
-remove or rename them.
+remove or rename them, or change the type a field holds.
 
 ## Exit status
 
@@ -314,6 +350,11 @@ any other instructions file, paste the output of `gander init --print`.
 The rules are worded as requirements (use `gander` to explore, not `ls`, `find`,
 `tree`, `wc`, `du` or `file`; run `gander` on a file before reading it, then read
 only the part you need), because a soft hint did not change what agents did.
+They also teach the agent to read the output whole: never pipe `gander` into
+`head` or `tail`, since its output is already capped and the small files come
+last; rerun with `--max-output 0` when a listing ends in `+N more (--max-output)`,
+and raise `--width` when a line is cut; the `N hidden` footer counts hidden and
+ignored entries, not a cut listing, and naming a hidden entry shows it.
 
 For agents, prefer the plain text output over `--json`: it's shorter, and models
 read it fine. Keep `--json` for scripts.

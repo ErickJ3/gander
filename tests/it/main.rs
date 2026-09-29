@@ -8,5 +8,6 @@ mod debug_logging;
 mod directory;
 mod helpers;
 mod init;
+mod json;
 mod passthrough;
 mod summarize;

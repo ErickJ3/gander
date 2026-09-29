@@ -2,9 +2,13 @@
 name = "gander-cli"
 version = "0.1.0"
 edition = "2024"
+description = "Summarize a file or stream at a glance"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/ErickJ3/gander"
 
 [[bin]]
 name = "gander"
 path = "src/main.rs"
 
 [dependencies]
+clap = { version = "4.6", features = ["derive"] }

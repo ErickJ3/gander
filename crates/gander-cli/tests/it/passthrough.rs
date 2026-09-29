@@ -112,11 +112,11 @@ fn dash_summarizes_instead_of_passing_through() {
 }
 
 #[test]
-fn live_exits_2_and_copies_nothing() {
+fn live_runs_in_passthrough_mode() {
     let out = gander(&["-l"], b"a\n");
-    assert_eq!(out.status.code(), Some(2));
-    assert!(out.stdout.is_empty());
-    assert_eq!(text(&out.stderr), "gander: --live is not implemented yet\n");
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"a\n");
+    assert_eq!(text(&out.stderr), "[stdin] 1 line · 2 B\n");
 }
 
 #[test]

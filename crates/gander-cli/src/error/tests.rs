@@ -17,10 +17,6 @@ fn display_and_chain() {
             "stdin is a terminal; pipe data in instead",
         ),
         (
-            UsageError::NotImplemented("--live").into(),
-            "--live is not implemented yet",
-        ),
-        (
             Error::CreateOutput {
                 path: "out/sum.txt".into(),
                 source: io_error(),

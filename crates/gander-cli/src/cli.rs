@@ -27,7 +27,7 @@ pub(crate) struct Cli {
     pub(crate) n: usize,
 
     /// Update the summary while input is still arriving
-    #[arg(short = 'l', long)]
+    #[arg(short = 'l', long, conflicts_with_all = ["files", "json", "if_empty"])]
     pub(crate) live: bool,
 
     /// Print the summary as JSON

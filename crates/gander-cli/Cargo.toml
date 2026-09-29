@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 clap.workspace = true
+gander-count.workspace = true
 gander-init.workspace = true
 gander-render.workspace = true
 gander-summary.workspace = true
@@ -20,7 +21,6 @@ log.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-gander-count.workspace = true
 ignore.workspace = true
 serde_json.workspace = true
 

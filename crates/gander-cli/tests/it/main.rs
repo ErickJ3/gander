@@ -10,6 +10,7 @@ mod directory;
 mod helpers;
 mod init;
 mod json;
+mod live;
 mod passthrough;
 mod query;
 mod summarize;

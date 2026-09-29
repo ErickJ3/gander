@@ -5,6 +5,7 @@ use gander_tree::Query;
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
+use std::time::Duration;
 
 /// Settings for one run, parsed and validated by the caller.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +34,28 @@ pub struct Config {
     pub style: Style,
     /// What directory summaries select and rank.
     pub query: Query,
+    /// How `-l` shows progress while stdin is read; off when absent.
+    pub live: Option<Live>,
+}
+
+/// How `-l` shows progress, chosen by whether stderr is a terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Live {
+    /// Stderr is a terminal: one status line redrawn in place every second.
+    InPlace,
+    /// Stderr is not a terminal: a plain status line every 5 seconds when input arrived.
+    Lines,
+}
+
+impl Live {
+    /// Returns the time between two status times.
+    #[must_use]
+    pub fn interval(self) -> Duration {
+        match self {
+            Self::InPlace => Duration::from_secs(1),
+            Self::Lines => Duration::from_secs(5),
+        }
+    }
 }
 
 /// How summaries are written.

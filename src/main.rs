@@ -42,8 +42,6 @@ fn main() -> ExitCode {
 }
 
 fn summarize(cli: Cli) -> Result<Status, Error> {
-    // No detection yet, so --no-detect has nothing to skip.
-    _ = cli.no_detect;
     if cli.live {
         return Err(UsageError::NotImplemented("--live").into());
     }
@@ -56,6 +54,7 @@ fn summarize(cli: Cli) -> Result<Status, Error> {
         width: cli.width,
         max_output: NonZeroUsize::new(cli.max_output),
         if_empty: cli.if_empty,
+        detect: !cli.no_detect,
         output: cli.output,
         style: if cli.json { Style::Json } else { Style::Text },
     })

@@ -44,7 +44,7 @@ pub(crate) fn run(config: &Config) -> Result<Status, Error> {
     let copied = copy(
         io::stdin().lock(),
         io::stdout().lock(),
-        Sampler::new(samples),
+        Sampler::new(samples, false),
     );
     let (status, mut text) = match copied {
         Ok(Copied::Complete(sampler)) => {

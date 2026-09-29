@@ -1,0 +1,4 @@
+<34>1 2026-09-29T10:00:01.003Z box su - ID47 - 'su root' failed for erick on /dev/pts/8
+<165>1 2026-09-29T10:00:02.000+02:00 box.example.com evntslog - ID47 [exampleSDID@32473 iut="3" eventSource="Application"] An application event
+<13>1 - box app 812 - - started
+<86>1 2026-09-29T10:00:05Z box sshd 812 - - session closed

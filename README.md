@@ -252,8 +252,11 @@ $ gander --json sales.csv
 {"schema":1,"source":"sales.csv","kind":"file","partial":false,"lines":48213,"bytes":3251034,"format":"csv","delimiter":",","header":true,"columns":["date","customer","product","amount","status"],"first":["2026-01-02,Acme Corp,Bolt,12.50,paid"],"last":["2026-09-27,Beta LLC,Nut,3.10,pending"]}
 ```
 
-`format` is `null` when no format was detected, and always with `--no-detect`.
-`delimiter`, `header` and `columns` appear only for CSV and TSV.
+`format` is the id from the [format table](#format-detection), `null` for plain text, and
+always `null` with `--no-detect` and between pipeline stages. For CSV and TSV only,
+`delimiter` (one character, `"\t"` for TSV), `header` and `columns` follow it; `columns` holds
+the header's names, each cut to `--width`, or is `[]` without a header. A binary object keeps
+`lines` and has empty `first` and `last`.
 
 A directory gets one object with the tree totals, `hidden` counting the hidden or ignored
 entries, and one child per direct child, whose `kind` is `directory`, `file`, `binary` or
@@ -330,10 +333,67 @@ unset.
 
 ## Format detection
 
-`gander` recognizes JSON, JSON Lines, CSV, TSV, logfmt, YAML, XML,
-Apache/Nginx/syslog logs, columnar command output (`ps`, `df`, `ls -l`), and
-binary. Anything else is `text`. Detection looks at only the first few KiB, so it
-stays cheap on large inputs.
+File and stdin summaries name the input's format at the end of the header line.
+`gander` recognizes these, trying them in this order and taking the first that
+matches:
+
+| Format                           | Label                                | JSON `format` |
+|----------------------------------|--------------------------------------|---------------|
+| binary                           | `binary`                             | `binary`      |
+| JSON Lines                       | `JSON Lines`                         | `jsonl`       |
+| JSON                             | `JSON`                               | `json`        |
+| XML (not HTML)                   | `XML`                                | `xml`         |
+| Apache/Nginx access log          | `access log`                         | `access-log`  |
+| syslog (BSD, RFC 3339, RFC 5424) | `syslog`                             | `syslog`      |
+| logfmt                           | `logfmt`                             | `logfmt`      |
+| YAML                             | `YAML`                               | `yaml`        |
+| CSV                              | `CSV (comma-delimited, with header)` | `csv`         |
+| TSV                              | `TSV (with header)`                  | `tsv`         |
+| columnar (`ps`, `df`, `ls -l`)   | `columnar`                           | `columnar`    |
+
+Anything else is plain text, which gets no label, so source code and prose look
+as they would without detection:
+
+```console
+$ gander events.jsonl notes.txt
+events.jsonl · 5 lines · 451 B · JSON Lines
+first: {"ts":"2026-09-29T10:00:01Z","level":"info","event":"start","pid":812}
+last:  {"ts":"2026-09-29T10:00:05Z","level":"info","event":"stop","pid":812}
+notes.txt · 2 lines · 13 B
+first: buy milk
+last:  call
+```
+
+Detection reads only the first 8 KiB of the input, after a UTF-8 byte order mark,
+and ignores the line the 8 KiB cut, so it stays cheap on large inputs and runs
+even with `-n 0`. Line rules, such as those for logs, need every non-blank line in
+those 8 KiB to match, so a log with a stack trace near its start gets no label.
+
+CSV candidates are comma, semicolon and pipe (`CSV (semicolon-delimited, no
+header)`), and tab makes TSV. Quoted fields may hold the delimiter, `""` and
+newlines. Row 1 is a header when its fields are non-empty, distinct and not
+numbers. With a header, a `columns:` line lists the column names and the samples
+start at row 2; the line count still includes row 1. Names are kept whole while
+they fit `--width`, and the rest are counted:
+
+```console
+$ gander --width 30 wide.csv
+wide.csv · 2 lines · 332 B · CSV (comma-delimited, with header)
+columns: c1, c2, c3 … +47 more
+first:   1,2,3,4,5,6,7,8,9,10,11,12,13…
+```
+
+A file or stream with a NUL byte in its first 8 KiB is binary. Its summary is
+one line with no line count and no samples, whatever `-n` is:
+
+```console
+$ gander logo.png
+logo.png · 18 KiB · binary
+```
+
+`--no-detect` skips detection: no label, no `columns:` line, and samples chosen as
+for plain text, with binary bytes escaped. Summaries between pipeline stages and
+directory summaries never detect a format, with or without it.
 
 ## Using with AI agents
 

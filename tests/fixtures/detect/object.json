@@ -1,0 +1,14 @@
+{
+  "name": "gander",
+  "version": "0.1.0",
+  "features": ["summary", "passthrough", "json"],
+  "limits": {
+    "width": 120,
+    "samples": 1,
+    "max_output": 10240
+  },
+  "authors": [
+    { "name": "Erick", "role": "maintainer" }
+  ],
+  "stable": false
+}

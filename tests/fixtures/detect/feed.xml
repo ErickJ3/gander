@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>gander releases</title>
+    <link>https://github.com/ErickJ3/gander</link>
+    <description>Release notes</description>
+    <item>
+      <title>0.1.0</title>
+      <pubDate>Tue, 29 Sep 2026 10:00:00 GMT</pubDate>
+      <description>First release: summaries, passthrough, JSON output.</description>
+    </item>
+  </channel>
+</rss>

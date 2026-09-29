@@ -24,6 +24,8 @@ pub struct Config {
     pub max_output: Option<NonZeroUsize>,
     /// Whether to print summaries only for empty inputs.
     pub if_empty: bool,
+    /// Whether file and stdin summaries detect the input's format.
+    pub detect: bool,
     /// File that receives summaries instead of the default stream.
     pub output: Option<PathBuf>,
     /// How summaries are written.

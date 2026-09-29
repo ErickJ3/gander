@@ -1,0 +1,5 @@
+Sep 29 10:00:01 box sshd[812]: Accepted publickey for erick from 192.0.2.44 port 51234 ssh2
+Sep 29 10:00:01 box systemd[1]: Started session-4.scope - Session 4 of User erick.
+Sep 29 10:00:02 box kernel: usb 1-2: new high-speed USB device number 5 using xhci_hcd
+Sep  9 10:05:17 box CRON[2231]: (root) CMD (run-parts /etc/cron.hourly)
+<13>Sep 29 10:06:00 box NetworkManager[640]: <info>  [1727604360.1] dhcp4 (wlan0): state changed

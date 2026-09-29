@@ -1,15 +1,13 @@
 //! Directory summaries: tree totals folded into one entry per direct child.
 
 use crate::count::Count;
+use crate::detect::{WINDOW, is_binary};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read};
 use std::ops::AddAssign;
 use std::path::Path;
-
-/// Bytes kept from the start of each file for the binary check and the hint.
-const HEAD: usize = 8 * 1024;
 
 /// Bytes read per step.
 const BUF: usize = 64 * 1024;
@@ -33,14 +31,14 @@ impl AddAssign for Totals {
     }
 }
 
-/// One file as read: its counts and its first [`HEAD`] bytes.
+/// One file as read: its counts and its first [`WINDOW`] bytes.
 #[derive(Debug)]
 pub(crate) struct Scanned {
     count: Count,
     head: Vec<u8>,
 }
 
-/// Reads `r` to the end, counting lines and bytes and keeping the first [`HEAD`] bytes.
+/// Reads `r` to the end, counting lines and bytes and keeping the first [`WINDOW`] bytes.
 pub(crate) fn scan(mut r: impl Read) -> io::Result<Scanned> {
     let mut buf = vec![0; BUF];
     let mut head = Vec::new();
@@ -54,8 +52,8 @@ pub(crate) fn scan(mut r: impl Read) -> io::Result<Scanned> {
         };
         let chunk = &buf[..k];
         count.feed(chunk);
-        if head.len() < HEAD {
-            head.extend_from_slice(&chunk[..k.min(HEAD - head.len())]);
+        if head.len() < WINDOW {
+            head.extend_from_slice(&chunk[..k.min(WINDOW - head.len())]);
         }
     }
     Ok(Scanned { count, head })
@@ -243,11 +241,6 @@ fn split(path: &Path) -> Option<(&OsStr, bool)> {
     let mut parts = path.iter();
     let name = parts.next()?;
     Some((name, parts.next().is_some()))
-}
-
-/// Returns whether `head` holds a NUL byte, the binary signal `git` and `grep` use.
-pub(crate) fn is_binary(head: &[u8]) -> bool {
-    head.contains(&0)
 }
 
 /// Returns the first line of `head` holding a non-whitespace byte, without its leading

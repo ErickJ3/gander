@@ -7,7 +7,7 @@ use std::num::NonZeroUsize;
 use std::path::Path;
 
 fn summary(input: &[u8], n: usize) -> Summary {
-    scan("a.txt".into(), input, n).unwrap()
+    scan("a.txt".into(), input, n, false).unwrap()
 }
 
 fn listing(name: &str, files: &[(&str, &[u8])]) -> Listing {
@@ -165,4 +165,48 @@ fn cut_admits_the_line_without_the_more_key() {
     let object: serde_json::Value = serde_json::from_str(&line).unwrap();
     assert_eq!(object["children"].as_array().unwrap().len(), 3);
     assert_eq!(object["more"], 1);
+}
+
+fn detected(input: &[u8]) -> Summary {
+    scan("a.txt".into(), input, 1, true).unwrap()
+}
+
+#[test]
+fn csv_object_key_order() {
+    assert_eq!(
+        file(&detected(b"x,y\n1,2\n3,4\n"), 120, false),
+        concat!(
+            r#"{"schema":1,"source":"a.txt","kind":"file","partial":false,"lines":3,"bytes":12,"#,
+            r#""format":"csv","delimiter":",","header":true,"columns":["x","y"],"#,
+            r#""first":["1,2"],"last":["3,4"]}"#,
+            "\n"
+        )
+    );
+}
+
+#[test]
+fn tsv_delimiter_is_an_escaped_tab() {
+    let line = file(&detected(b"1\t2\n3\t4\n"), 120, false);
+    assert!(
+        line.contains(r#""format":"tsv","delimiter":"\t","header":false,"columns":[],"#),
+        "{line}"
+    );
+}
+
+#[test]
+fn other_formats_have_no_table_keys() {
+    assert_eq!(
+        file(&detected(b"{\"a\":1}\n"), 120, false),
+        concat!(
+            r#"{"schema":1,"source":"a.txt","kind":"file","partial":false,"lines":1,"bytes":8,"#,
+            r#""format":"json","first":["{\"a\":1}"],"last":[]}"#,
+            "\n"
+        )
+    );
+}
+
+#[test]
+fn column_names_are_cut_to_width() {
+    let line = file(&detected(b"abcdef,b\n1,2\n"), 4, false);
+    assert!(line.contains(r#""columns":["abc…","b"]"#), "{line}");
 }

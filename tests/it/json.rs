@@ -278,3 +278,67 @@ fn directory_children_are_cut_with_a_more_count() {
     let more_key = format!(r#","more":{more}"#);
     assert!(first.len() + 1 - more_key.len() <= 2000);
 }
+
+#[test]
+fn csv_object_names_delimiter_header_and_columns() {
+    let s = file_with(
+        "json-s.csv",
+        b"date,customer,amount\n2026-01-02,Acme,12.50\n2026-01-03,Beta,3.10\n",
+    );
+    let out = gander(&["--json", arg(&s)], b"");
+    assert!(out.status.success());
+    assert_eq!(
+        text(&out.stdout),
+        format!(
+            r#"{{"schema":1,"source":{},"kind":"file","partial":false,"lines":3,"bytes":64,"format":"csv","delimiter":",","header":true,"columns":["date","customer","amount"],"first":["2026-01-02,Acme,12.50"],"last":["2026-01-03,Beta,3.10"]}}"#,
+            quoted(arg(&s))
+        ) + "\n"
+    );
+}
+
+#[test]
+fn tsv_without_header_has_empty_columns() {
+    let n = file_with("json-n.tsv", b"1\t2\n3\t4\n");
+    let o = object(&gander(&["--json", arg(&n)], b"").stdout);
+    assert_eq!(o["format"], "tsv");
+    assert_eq!(o["delimiter"], "\t");
+    assert_eq!(o["header"], false);
+    assert_eq!(o["columns"], Value::Array(vec![]));
+    assert_eq!(o["first"], serde_json::json!(["1\t2"]));
+}
+
+#[test]
+fn json_lines_object_has_no_table_keys() {
+    let o = object(&gander(&["--json", "-"], b"{\"a\":1}\n{\"a\":2}\n").stdout);
+    assert_eq!(o["format"], "jsonl");
+    for key in ["delimiter", "header", "columns"] {
+        assert!(o.get(key).is_none(), "{key}");
+    }
+}
+
+#[test]
+fn binary_object_has_no_samples() {
+    let b = file_with("json-b.bin", b"\0\x01\n");
+    let out = gander(&["--json", arg(&b)], b"");
+    assert_eq!(
+        text(&out.stdout),
+        format!(
+            r#"{{"schema":1,"source":{},"kind":"file","partial":false,"lines":1,"bytes":3,"format":"binary","first":[],"last":[]}}"#,
+            quoted(arg(&b))
+        ) + "\n"
+    );
+}
+
+#[test]
+fn no_detect_object_is_plain_text() {
+    let s = file_with(
+        "json-nd.csv",
+        b"date,customer,amount\n2026-01-02,Acme,12.50\n2026-01-03,Beta,3.10\n",
+    );
+    let o = object(&gander(&["--json", "--no-detect", arg(&s)], b"").stdout);
+    assert_eq!(o["format"], Value::Null);
+    for key in ["delimiter", "header", "columns"] {
+        assert!(o.get(key).is_none(), "{key}");
+    }
+    assert_eq!(o["first"], serde_json::json!(["date,customer,amount"]));
+}

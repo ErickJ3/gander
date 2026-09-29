@@ -142,3 +142,14 @@ fn dirs_first_then_size_descending_then_name() {
         ["large", "small", "b.txt", "a.txt", "c.txt"]
     );
 }
+
+#[test]
+fn hidden_count_reaches_the_listing() {
+    let mut tree = Tree::new("h".into());
+    tree.record(Path::new("a.txt"), &file(b"a\n"));
+    assert_eq!(Tree::new("n".into()).into_sorted().hidden, 0);
+    tree.hide(3);
+    let listing = tree.into_sorted();
+    assert_eq!(listing.hidden, 3);
+    assert_eq!(listing.totals, totals(1, 1, 2, 0));
+}

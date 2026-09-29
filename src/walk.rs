@@ -16,11 +16,15 @@ pub(crate) struct Walked {
 /// Walks `root`, skipping ignored and hidden entries and anything that is neither a regular
 /// file nor a directory, and reads each file once.
 ///
+/// Skipped entries are counted as listed minus yielded: the walker never reports what it
+/// ignores, and a skipped directory is never listed, so nothing below it counts.
+///
 /// # Errors
 ///
 /// Returns the error from listing `root` itself. Failures below it are recorded in the tree.
 pub(crate) fn walk(root: &Path) -> io::Result<Walked> {
-    fs::read_dir(root)?;
+    let mut listed = fs::read_dir(root)?.flatten().count();
+    let mut yielded = 0;
     let mut walked = Walked {
         tree: Tree::new(root.display().to_string()),
         first_failure: None,
@@ -37,12 +41,15 @@ pub(crate) fn walk(root: &Path) -> io::Result<Walked> {
         if entry.depth() == 0 {
             continue;
         }
+        yielded += 1;
         let Some(kind) = entry.file_type() else {
             continue;
         };
         let path = relative(root, entry.path());
         if kind.is_dir() {
             walked.tree.record_dir(path);
+            // A listing that fails here is reported by the walker as its own error.
+            listed += fs::read_dir(entry.path()).map_or(0, |dir| dir.flatten().count());
         } else if kind.is_file() {
             match File::open(entry.path()).and_then(tree::scan) {
                 Ok(file) => walked.tree.record(path, &file),
@@ -55,6 +62,7 @@ pub(crate) fn walk(root: &Path) -> io::Result<Walked> {
             );
         }
     }
+    walked.tree.hide(listed.saturating_sub(yielded) as u64);
     Ok(walked)
 }
 

@@ -94,6 +94,13 @@ pub(crate) struct Child {
     pub(crate) kind: ChildKind,
 }
 
+/// A direct child the walk skipped as hidden or ignored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Hidden {
+    pub(crate) name: OsString,
+    pub(crate) dir: bool,
+}
+
 /// A directory being walked: totals for the whole tree, folded into its direct children as
 /// entries arrive, so memory grows with the number of children, not of files.
 #[derive(Debug)]
@@ -102,6 +109,7 @@ pub(crate) struct Tree {
     totals: Totals,
     children: BTreeMap<OsString, ChildKind>,
     hidden: u64,
+    hidden_names: Vec<Hidden>,
 }
 
 /// A walked directory with its children in display order.
@@ -112,6 +120,8 @@ pub(crate) struct Listing {
     pub(crate) children: Vec<Child>,
     /// Entries anywhere in the tree the walk skipped as hidden or ignored.
     pub(crate) hidden: u64,
+    /// The skipped direct children, names without a leading `.` first, each group by bytes.
+    pub(crate) hidden_names: Vec<Hidden>,
 }
 
 impl Tree {
@@ -121,12 +131,15 @@ impl Tree {
             totals: Totals::default(),
             children: BTreeMap::new(),
             hidden: 0,
+            hidden_names: Vec::new(),
         }
     }
 
-    /// Records `n` entries the walk skipped as hidden or ignored.
-    pub(crate) fn hide(&mut self, n: u64) {
+    /// Records `n` entries the walk skipped as hidden or ignored anywhere in the tree, of
+    /// which `direct` are direct children.
+    pub(crate) fn hide(&mut self, n: u64, direct: impl IntoIterator<Item = Hidden>) {
         self.hidden += n;
+        self.hidden_names.extend(direct);
     }
 
     /// Adds the file at `path`, relative to the root, to the root and its direct child.
@@ -209,11 +222,17 @@ impl Tree {
                 Reverse(c.kind.bytes()),
             )
         });
+        let mut hidden_names = self.hidden_names;
+        hidden_names.sort_by(|a, b| {
+            let (a, b) = (a.name.as_encoded_bytes(), b.name.as_encoded_bytes());
+            (a.starts_with(b"."), a).cmp(&(b.starts_with(b"."), b))
+        });
         Listing {
             name: self.name,
             totals: self.totals,
             children,
             hidden: self.hidden,
+            hidden_names,
         }
     }
 }

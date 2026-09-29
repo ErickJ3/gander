@@ -3,7 +3,8 @@
 use crate::count::Count;
 use crate::report::Budget;
 use crate::summary::Summary;
-use crate::tree::{ChildKind, Listing, Totals};
+use crate::tree::{ChildKind, Hidden, Listing, Totals};
+use std::ffi::OsStr;
 
 /// Renders a file summary: a header line, then the first and last samples.
 pub(crate) fn summary(s: &Summary, width: usize) -> String {
@@ -83,16 +84,10 @@ pub(crate) fn directory(listing: &Listing, width: usize, budget: &mut Budget) ->
     let names: Vec<String> = listing
         .children
         .iter()
-        .map(|c| {
-            let mut name = escape(c.name.as_encoded_bytes());
-            if matches!(c.kind, ChildKind::Dir(_)) {
-                name.push('/');
-            }
-            name
-        })
+        .map(|c| entry_name(&c.name, matches!(c.kind, ChildKind::Dir(_))))
         .collect();
     let pad = names.iter().map(|n| n.chars().count()).max().unwrap_or(0);
-    let footer = hidden_footer(listing.hidden, width);
+    let footer = hidden_footer(listing.hidden, &listing.hidden_names, width);
     for (i, (child, name)) in listing.children.iter().zip(&names).enumerate() {
         let mut line = cut(format!("  {name:<pad$}  {}", fields(&child.kind)), width);
         line.push('\n');
@@ -116,15 +111,59 @@ pub(crate) fn directory(listing: &Listing, width: usize, budget: &mut Budget) ->
     }
 }
 
-/// Returns the footer line counting `n` hidden entries, or `None` when there are none.
-fn hidden_footer(n: u64, width: usize) -> Option<String> {
+/// Returns the footer line counting `n` hidden entries and naming the direct ones in `names`,
+/// or `None` when there are none.
+///
+/// Names are kept whole and added in order while the line, with the `+K` it then needs, fits
+/// `width`; the first that does not fit stops the list, so a shorter later name never jumps it.
+fn hidden_footer(n: u64, names: &[Hidden], width: usize) -> Option<String> {
     if n == 0 {
         return None;
     }
-    let noun = if n == 1 { "entry" } else { "entries" };
-    let mut line = cut(format!("  … {} ignored {noun} hidden", fmt_count(n)), width);
+    let mut line = format!("  … {} hidden", fmt_count(n));
+    if names.is_empty() {
+        line += " below";
+    } else {
+        line.push(':');
+        let mut shown = 0;
+        for hidden in names {
+            let name = entry_name(&hidden.name, hidden.dir);
+            let sep = if shown == 0 { " " } else { "  " };
+            let rest = n.saturating_sub(shown + 1);
+            let suffix = if rest == 0 {
+                String::new()
+            } else {
+                format!("  +{}", fmt_count(rest))
+            };
+            let len = [line.as_str(), sep, &name, &suffix]
+                .iter()
+                .map(|s| s.chars().count())
+                .sum::<usize>();
+            if len > width {
+                break;
+            }
+            line += sep;
+            line += &name;
+            shown += 1;
+        }
+        let rest = n.saturating_sub(shown);
+        if rest > 0 {
+            line += if shown == 0 { " +" } else { "  +" };
+            line += &fmt_count(rest);
+        }
+    }
+    let mut line = cut(line, width);
     line.push('\n');
     Some(line)
+}
+
+/// Returns `name` escaped for display, with a trailing `/` when it is a directory.
+fn entry_name(name: &OsStr, dir: bool) -> String {
+    let mut s = escape(name.as_encoded_bytes());
+    if dir {
+        s.push('/');
+    }
+    s
 }
 
 fn totals(t: Totals) -> String {

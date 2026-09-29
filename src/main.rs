@@ -85,6 +85,7 @@ fn main() -> ExitCode {
                 Error::Usage(_) => ExitCode::from(2),
                 Error::CreateOutput { .. }
                 | Error::Read { .. }
+                | Error::ReadTree { .. }
                 | Error::WriteStdout(_)
                 | Error::WriteSummary(_) => ExitCode::FAILURE,
             }

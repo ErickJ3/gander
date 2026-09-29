@@ -1,12 +1,14 @@
-//! File-summary mode: one summary per input, written to stdout or `-o FILE`.
+//! Summary mode: one file or directory summary per input, written to stdout or `-o FILE`.
 
 use crate::config::{Config, Input};
 use crate::error::Error;
+use crate::render::{self, Admitted};
 use crate::report::{self, Budget};
 use crate::summary::{self, Summary};
-use crate::{Status, render};
-use std::fs::File;
+use crate::{Status, walk};
+use std::fs::{self, File};
 use std::io::{self, Write};
+use std::path::Path;
 
 /// Summarizes each of `inputs` in order.
 ///
@@ -25,30 +27,107 @@ fn write_summaries(inputs: &[Input], config: &Config, out: &mut dyn Write) -> io
     let mut budget = Budget::new(config.max_output);
     let mut status = Status::Complete;
     for (i, input) in inputs.iter().enumerate() {
-        let s = match scan(input, config) {
-            Ok(s) => s,
-            Err(source) => {
-                let error = Error::Read {
-                    input: input.clone(),
-                    source,
-                };
-                _ = writeln!(io::stderr(), "gander: {}", error.chain());
-                status = Status::InputsFailed;
-                continue;
+        let text = match input {
+            Input::Path(path) if fs::metadata(path).is_ok_and(|m| m.is_dir()) => {
+                directory(input, path, config, &mut budget, &mut status)
             }
+            Input::Path(_) | Input::Stdin => file(input, config, &mut budget, &mut status),
         };
-        if config.if_empty && s.count.bytes() > 0 {
-            continue;
+        match text {
+            None => {}
+            Some(Admitted::Complete(text)) => out.write_all(text.as_bytes())?,
+            Some(Admitted::Skipped) => {
+                out.write_all(render::skipped(inputs.len() - i).as_bytes())?;
+                break;
+            }
+            Some(Admitted::Cut(text)) => {
+                out.write_all(text.as_bytes())?;
+                let rest = inputs.len() - i - 1;
+                if rest > 0 {
+                    out.write_all(render::skipped(rest).as_bytes())?;
+                }
+                break;
+            }
         }
-        let text = render::summary(&s, config.width);
-        if !budget.admit(text.len()) {
-            out.write_all(render::skipped(inputs.len() - i).as_bytes())?;
-            break;
-        }
-        out.write_all(text.as_bytes())?;
     }
     out.flush()?;
     Ok(status)
+}
+
+/// Returns the file summary of `input`, or `None` when it fails or `--if-empty` drops it.
+fn file(
+    input: &Input,
+    config: &Config,
+    budget: &mut Budget,
+    status: &mut Status,
+) -> Option<Admitted> {
+    let s = match scan(input, config) {
+        Ok(s) => s,
+        Err(source) => {
+            fail(
+                &Error::Read {
+                    input: input.clone(),
+                    source,
+                },
+                status,
+            );
+            return None;
+        }
+    };
+    if config.if_empty && s.count.bytes() > 0 {
+        return None;
+    }
+    let text = render::summary(&s, config.width);
+    Some(if budget.admit(text.len()) {
+        Admitted::Complete(text)
+    } else {
+        Admitted::Skipped
+    })
+}
+
+/// Returns the directory summary of `path`, or `None` when it cannot be listed or
+/// `--if-empty` drops it. Entries inside it that cannot be read are reported, and the
+/// summary still returned.
+fn directory(
+    input: &Input,
+    path: &Path,
+    config: &Config,
+    budget: &mut Budget,
+    status: &mut Status,
+) -> Option<Admitted> {
+    let walked = match walk::walk(path) {
+        Ok(walked) => walked,
+        Err(source) => {
+            fail(
+                &Error::Read {
+                    input: input.clone(),
+                    source,
+                },
+                status,
+            );
+            return None;
+        }
+    };
+    let listing = walked.tree.into_sorted();
+    if let Some((first, source)) = walked.first_failure {
+        let error = Error::ReadTree {
+            input: input.clone(),
+            failed: listing.totals.unreadable,
+            first,
+            source,
+        };
+        fail(&error, status);
+    }
+    if config.if_empty && listing.totals.bytes > 0 {
+        return None;
+    }
+    Some(render::directory(&listing, config.width, budget))
+}
+
+/// Reports `error` on stderr; the run goes on and ends in [`Status::InputsFailed`].
+fn fail(error: &Error, status: &mut Status) {
+    _ = writeln!(io::stderr(), "gander: {}", error.chain());
+    *status = Status::InputsFailed;
 }
 
 fn scan(input: &Input, config: &Config) -> io::Result<Summary> {

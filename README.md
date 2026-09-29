@@ -44,6 +44,33 @@ gander access.log
 gander data/*.json
 ```
 
+### Directories
+
+A directory argument prints totals for the whole tree, then one line per direct
+child: subdirectories with their own totals, files with their line count, size
+and first non-blank line.
+
+```console
+$ gander app
+app/ · 8 files · 3,986 lines · 216 KiB
+  src/        4 files · 3,470 lines · 174 KiB
+  tests/      1 file · 430 lines · 21 KiB
+  logo.png    18 KiB · binary
+  README.md   64 lines · 3.0 KiB · # app
+  Cargo.toml  22 lines · 1019 B · [package]
+```
+
+Subdirectories come first, then files, each group largest first. The walk skips
+hidden entries and anything matched by `.ignore`, or by `.gitignore` inside a git
+repository, so build output like `target/` stays out of the totals. Symlinks,
+FIFOs and devices inside the tree are neither followed nor counted. A directory
+you name is always walked, even when it is ignored, hidden or a symlink.
+
+A file with a NUL byte in its first 8 KiB is binary: its line shows only its size,
+and it adds no lines to the totals. Entries that can't be read are left out of
+the totals and marked `unreadable`. `-n` doesn't apply to directories, and
+`--if-empty` prints a directory only when its total size is 0.
+
 ### End of a pipeline
 
 When input is piped in and stdout is a terminal, `gander` prints only the summary,
@@ -86,7 +113,7 @@ new plain line every 5 seconds, with no control characters.
 
 | Invocation                                      | stdout               | stderr  |
 |-------------------------------------------------|----------------------|---------|
-| `gander FILE...`                                | summaries            |         |
+| `gander FILE...` (files or directories)         | summaries            |         |
 | `cmd \| gander` (stdout is a terminal)          | summary              |         |
 | `cmd \| gander \| ...` or `cmd \| gander > out` | input, byte for byte | summary |
 | `cmd \| gander -`                               | summary              |         |
@@ -127,16 +154,19 @@ Sizes use binary units (KiB, MiB, GiB). A line ends at `\n`, and a `\r` right
 before it counts as part of the line ending. A final line without a trailing
 newline still counts, so `gander` can report one more line than `wc -l`.
 
-Output stays bounded whatever the input. Sample lines and column lists are cut to
-`--width` (`… +380 more`), binary input never prints raw bytes, and once summaries
-reach `--max-output` bytes `gander` stops and reports how many inputs it skipped.
+Output stays bounded whatever the input. Sample lines, column lists and directory
+child lines are cut to `--width` (`… +380 more`), binary input never prints raw
+bytes, and once summaries reach `--max-output` bytes `gander` stops and reports
+how many inputs it skipped. A directory summary cut short by the limit ends with
+`… +N more (--max-output)`.
 `gander` uses colors and in-place updates only on a terminal. Set `NO_COLOR` to
 turn colors off.
 
 Counting lines means reading the whole input, so on very large files `gander`
 runs at roughly disk speed, like `wc -l`. Format detection and the first sample
 read only the first few KiB, and for regular files the last sample is read by
-seeking to the end.
+seeking to the end. A directory summary reads every file it counts, which costs
+the same as `wc -l` over the tree; ignored build output is skipped.
 
 ### JSON
 
@@ -152,8 +182,8 @@ remove or rename them.
 
 ## Exit status
 
-With file arguments, `gander` exits 1 if any file can't be read (the others are
-still summarized). Reading stdin, it exits 0 unless reading the input, passing it
+With file or directory arguments, `gander` exits 1 if any of them, or any entry
+inside a directory, can't be read (everything else is still summarized). Reading stdin, it exits 0 unless reading the input, passing it
 through to stdout, or writing the summary fails. A closed stdout isn't an error, so `gander` never changes a
 pipeline's exit status, including under `set -o pipefail`.
 

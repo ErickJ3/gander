@@ -1,0 +1,426 @@
+//! Directory summaries: a directory argument summarized as tree totals plus direct children.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::helpers::{gander, scratch, scratch_dir, text};
+
+/// Creates a fresh directory `name` holding each `(path, content)`, with parent directories.
+fn dir_with(name: &str, files: &[(&str, &[u8])]) -> PathBuf {
+    let root = scratch_dir(name);
+    for (path, content) in files {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    root
+}
+
+fn arg(path: &Path) -> &str {
+    path.to_str().unwrap()
+}
+
+/// Creates a fresh directory `name` holding `n` one-line files.
+fn big(name: &str, n: usize) -> PathBuf {
+    let root = scratch_dir(name);
+    for i in 0..n {
+        fs::write(root.join(format!("file-{i:04}.txt")), b"line\n").unwrap();
+    }
+    root
+}
+
+fn mixed(name: &str) -> PathBuf {
+    dir_with(
+        name,
+        &[
+            ("sub/a.rs", b"//! alpha\n"),
+            ("sub/b.rs", b"b\nb\n"),
+            ("x.txt", b"\n\n  hello\n"),
+            ("y.bin", b"\0\x01"),
+        ],
+    )
+}
+
+#[test]
+fn mixed_directory() {
+    let d = mixed("dir-mixed");
+    let out = gander(&[arg(&d)], b"");
+    assert!(out.status.success());
+    assert_eq!(
+        text(&out.stdout),
+        format!(
+            "{}/ · 4 files · 6 lines · 26 B\n  \
+             sub/   2 files · 3 lines · 14 B\n  \
+             x.txt  3 lines · 10 B · hello\n  \
+             y.bin  2 B · binary\n",
+            arg(&d)
+        )
+    );
+    assert!(out.stderr.is_empty());
+}
+
+#[test]
+fn empty_directory() {
+    let e = scratch_dir("dir-empty");
+    let with_slash = format!("{}/", arg(&e));
+    let out = gander(&[&with_slash], b"");
+    assert!(out.status.success());
+    assert_eq!(
+        text(&out.stdout),
+        format!("{with_slash} · 0 files · 0 lines · 0 B\n")
+    );
+}
+
+#[test]
+fn singular_counts_and_empty_children() {
+    let s = dir_with("dir-singular", &[("one.txt", b"x"), ("z.txt", b"")]);
+    let out = gander(&[arg(&s)], b"");
+    assert_eq!(
+        text(&out.stdout),
+        format!(
+            "{}/ · 2 files · 1 line · 1 B\n  one.txt  1 line · 1 B · x\n  z.txt    0 lines · 0 B\n",
+            arg(&s)
+        )
+    );
+}
+
+#[test]
+fn blank_only_file_has_no_hint() {
+    let b = dir_with("dir-blank", &[("blank", b"\n  \n")]);
+    let out = gander(&[arg(&b)], b"");
+    assert!(text(&out.stdout).ends_with("\n  blank  2 lines · 4 B\n"));
+}
+
+#[test]
+fn larger_first_within_each_group() {
+    let o = dir_with(
+        "dir-order",
+        &[
+            ("small/f", &[b's'; 1]),
+            ("large/f", &[b'l'; 100]),
+            ("a.txt", &[b'a'; 5]),
+            ("b.txt", &[b'b'; 50]),
+            ("c.txt", &[b'c'; 5]),
+        ],
+    );
+    let out = gander(&[arg(&o)], b"");
+    let names: Vec<&str> = text(&out.stdout)
+        .lines()
+        .skip(1)
+        .map(|l| l.split_whitespace().next().unwrap())
+        .collect();
+    assert_eq!(names, ["large/", "small/", "b.txt", "a.txt", "c.txt"]);
+}
+
+#[test]
+fn gitignored_and_hidden_entries_are_skipped() {
+    let r = dir_with(
+        "dir-gitignore",
+        &[
+            (".gitignore", b"target\n*.log\n"),
+            ("src/a.rs", b"a\n"),
+            ("src/z.log", b"log\n"),
+            ("target/x", b"x\n"),
+            (".hidden/h", b"h\n"),
+        ],
+    );
+    fs::create_dir(r.join(".git")).unwrap();
+    let out = gander(&[arg(&r)], b"");
+    assert_eq!(
+        text(&out.stdout),
+        format!(
+            "{}/ · 1 file · 1 line · 2 B\n  src/  1 file · 1 line · 2 B\n",
+            arg(&r)
+        )
+    );
+}
+
+#[test]
+fn ignored_directory_named_explicitly() {
+    let r = dir_with(
+        "dir-ignored-root",
+        &[(".gitignore", b"target\n"), ("target/x", b"x\n")],
+    );
+    fs::create_dir(r.join(".git")).unwrap();
+    let target = r.join("target");
+    let out = gander(&[arg(&target)], b"");
+    assert_eq!(
+        text(&out.stdout),
+        format!(
+            "{}/ · 1 file · 1 line · 2 B\n  x  1 line · 2 B · x\n",
+            arg(&target)
+        )
+    );
+}
+
+#[test]
+fn long_hint_is_cut() {
+    let d = dir_with("dir-width", &[("f.txt", &[b'h'; 300])]);
+    let out = gander(&["--width", "40", arg(&d)], b"");
+    let line = text(&out.stdout).lines().nth(1).unwrap().to_owned();
+    assert_eq!(line.chars().count(), 40, "{line:?}");
+    assert!(
+        line.starts_with("  f.txt  1 line · 300 B · hhh"),
+        "{line:?}"
+    );
+    assert!(line.ends_with('…'), "{line:?}");
+}
+
+#[test]
+fn control_characters_are_escaped() {
+    let d = dir_with("dir-escape", &[("f", b"a\x1b[31mb\n")]);
+    let out = gander(&[arg(&d)], b"");
+    assert!(
+        text(&out.stdout).ends_with("  f  1 line · 8 B · a\\u{1b}[31mb\n"),
+        "{}",
+        text(&out.stdout)
+    );
+}
+
+/// Returns the number of child lines and the `N` of the `… +N more` line, asserting the
+/// summary starts with the header of `dir` and ends with that line.
+fn cut_counts(stdout: &str, dir: &Path) -> (usize, usize) {
+    assert!(
+        stdout.starts_with(&format!("{}/ · 1,000 files · ", arg(dir))),
+        "{stdout:?}"
+    );
+    let lines: Vec<&str> = stdout.lines().collect();
+    let more = lines.iter().position(|l| l.starts_with("  … +")).unwrap();
+    let n = lines[more]
+        .strip_prefix("  … +")
+        .and_then(|l| l.strip_suffix(" more (--max-output)"))
+        .unwrap()
+        .replace(',', "")
+        .parse()
+        .unwrap();
+    (more - 1, n)
+}
+
+#[test]
+fn children_cut_by_the_budget() {
+    let d = big("dir-budget", 1000);
+    let out = gander(&["--max-output", "2000", arg(&d)], b"");
+    assert!(out.status.success());
+    let stdout = text(&out.stdout);
+    assert!(stdout.ends_with(" more (--max-output)\n"), "{stdout:?}");
+    let (children, more) = cut_counts(stdout, &d);
+    assert!(children > 0 && children < 1000);
+    assert_eq!(children + more, 1000);
+}
+
+#[test]
+fn later_inputs_are_skipped_after_a_cut() {
+    let d = big("dir-budget-later", 1000);
+    let a = scratch("dir-budget-later.txt");
+    fs::write(&a, b"a\n").unwrap();
+    let out = gander(&["--max-output", "2000", arg(&d), arg(&a)], b"");
+    assert!(out.status.success());
+    let stdout = text(&out.stdout);
+    let (children, more) = cut_counts(stdout, &d);
+    assert_eq!(children + more, 1000);
+    assert!(
+        stdout.ends_with(" more (--max-output)\n… skipped 1 input (--max-output)\n"),
+        "{stdout:?}"
+    );
+}
+
+#[test]
+fn n_is_ignored() {
+    let d = mixed("dir-n");
+    let with_n = gander(&["-n", "5", arg(&d)], b"");
+    let without = gander(&[arg(&d)], b"");
+    assert!(with_n.status.success());
+    assert_eq!(with_n.stdout, without.stdout);
+}
+
+#[test]
+fn if_empty_on_directories() {
+    let e = dir_with("dir-if-empty-e", &[("empty", b"")]);
+    let d = dir_with("dir-if-empty-d", &[("full", b"x\n")]);
+    let out = gander(&["--if-empty", arg(&e), arg(&d)], b"");
+    assert!(out.status.success());
+    assert_eq!(
+        text(&out.stdout),
+        format!(
+            "{}/ · 1 file · 0 lines · 0 B\n  empty  0 lines · 0 B\n",
+            arg(&e)
+        )
+    );
+}
+
+#[test]
+fn summary_written_to_a_file() {
+    let d = mixed("dir-output");
+    let path = scratch("dir-output.txt");
+    let out = gander(&["-o", arg(&path), arg(&d)], b"");
+    assert!(out.status.success());
+    assert!(out.stdout.is_empty());
+    assert_eq!(fs::read(&path).unwrap(), gander(&[arg(&d)], b"").stdout);
+}
+
+#[test]
+fn files_and_directories_in_argument_order() {
+    let d = dir_with("dir-order-args", &[("f", b"x\n")]);
+    let a = scratch("dir-order-args.txt");
+    fs::write(&a, b"a\n").unwrap();
+    let out = gander(&[arg(&a), arg(&d)], b"");
+    assert!(out.status.success());
+    assert_eq!(
+        text(&out.stdout),
+        format!(
+            "{} · 1 line · 2 B\nfirst: a\n{}/ · 1 file · 1 line · 2 B\n  f  1 line · 2 B · x\n",
+            arg(&a),
+            arg(&d)
+        )
+    );
+}
+
+#[cfg(unix)]
+mod unix {
+    use std::fs;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::path::Path;
+    use std::process::Command;
+
+    use super::{arg, big, dir_with};
+    use crate::helpers::{BIN, gander, scratch, scratch_dir, text, wait_with_timeout};
+
+    fn lock(path: &Path) {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+    }
+
+    /// Returns whether mode 000 actually denies access, which it does not for root.
+    fn denied(path: &Path) -> bool {
+        fs::read_dir(path).is_err()
+    }
+
+    #[test]
+    fn symlinks_and_fifos_inside_the_tree_are_not_followed() {
+        let other = dir_with("dir-link-target", &[("o1", b"o\n"), ("o2", b"o\n")]);
+        let l = dir_with("dir-links", &[("a.txt", b"a\n")]);
+        symlink(&other, l.join("link")).unwrap();
+        symlink(l.join("a.txt"), l.join("file-link")).unwrap();
+        let fifo = Command::new("mkfifo").arg(l.join("pipe")).status().unwrap();
+        assert!(fifo.success());
+        let mut command = Command::new(BIN);
+        command.arg(arg(&l));
+        let out = wait_with_timeout(command);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        assert_eq!(
+            text(&out.stdout),
+            format!(
+                "{}/ · 1 file · 1 line · 2 B\n  a.txt  1 line · 2 B · a\n",
+                arg(&l)
+            )
+        );
+    }
+
+    #[test]
+    fn symlink_to_a_directory_named_explicitly() {
+        let target = dir_with("dir-rlink-target", &[("r.txt", b"r\n")]);
+        let parent = scratch_dir("dir-rlink");
+        let rlink = parent.join("rlink");
+        symlink(&target, &rlink).unwrap();
+        let out = gander(&[arg(&rlink)], b"");
+        assert_eq!(
+            text(&out.stdout),
+            format!(
+                "{}/ · 1 file · 1 line · 2 B\n  r.txt  1 line · 2 B · r\n",
+                arg(&rlink)
+            )
+        );
+    }
+
+    #[test]
+    fn unreadable_subdirectory_and_file() {
+        let p = dir_with(
+            "dir-unreadable",
+            &[("ok.txt", b"ok\n"), ("secret.txt", b"s\n")],
+        );
+        let locked = p.join("locked");
+        fs::create_dir(&locked).unwrap();
+        lock(&locked);
+        lock(&p.join("secret.txt"));
+        let out = gander(&[arg(&p)], b"");
+        let stdout = text(&out.stdout);
+        if !denied(&locked) {
+            // FIXME(root): mode 000 does not deny root, so everything is readable; this
+            // asserts that outcome until the suite runs unprivileged everywhere.
+            assert!(out.status.success());
+            assert!(stdout.starts_with(&format!("{}/ · 2 files · ", arg(&p))));
+            return;
+        }
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(
+            stdout,
+            format!(
+                "{}/ · 1 file · 1 line · 3 B · 2 unreadable\n  \
+                 locked/     0 files · 0 lines · 0 B · 1 unreadable\n  \
+                 ok.txt      1 line · 3 B · ok\n  \
+                 secret.txt  unreadable\n",
+                arg(&p)
+            )
+        );
+        let stderr = text(&out.stderr);
+        assert_eq!(stderr.lines().count(), 1, "{stderr:?}");
+        assert!(
+            stderr.starts_with(&format!(
+                "gander: {}: 2 entries could not be read, first: {}/",
+                arg(&p),
+                arg(&p)
+            )),
+            "{stderr:?}"
+        );
+        assert!(
+            stderr.ends_with(": Permission denied (os error 13)\n"),
+            "{stderr:?}"
+        );
+    }
+
+    #[test]
+    fn directory_without_read_permission() {
+        let parent = scratch_dir("dir-locked-arg");
+        let locked = parent.join("locked");
+        fs::create_dir(&locked).unwrap();
+        lock(&locked);
+        let a = scratch("dir-locked-arg.txt");
+        fs::write(&a, b"a\n").unwrap();
+        let out = gander(&[arg(&locked), arg(&a)], b"");
+        let a_summary = format!("{} · 1 line · 2 B\nfirst: a\n", arg(&a));
+        if !denied(&locked) {
+            // FIXME(root): mode 000 does not deny root; see unreadable_subdirectory_and_file.
+            assert!(out.status.success());
+            assert!(text(&out.stdout).ends_with(&a_summary));
+            return;
+        }
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(
+            text(&out.stderr),
+            format!(
+                "gander: {}: Permission denied (os error 13)\n",
+                arg(&locked)
+            )
+        );
+        assert_eq!(text(&out.stdout), a_summary);
+    }
+
+    #[test]
+    fn closed_stdout() {
+        let d = big("dir-closed", 1000);
+        let mut command = Command::new("bash");
+        command.args([
+            "-c",
+            r#"set -o pipefail; "$0" "$1" | head -1; echo "gander=${PIPESTATUS[0]}""#,
+            BIN,
+            arg(&d),
+        ]);
+        let out = wait_with_timeout(command);
+        assert_eq!(
+            text(&out.stdout),
+            format!(
+                "{}/ · 1,000 files · 1,000 lines · 4.9 KiB\ngander=0\n",
+                arg(&d)
+            )
+        );
+    }
+}

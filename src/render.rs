@@ -1,7 +1,9 @@
 //! Every user-facing summary string, built from counts and samples.
 
 use crate::count::Count;
+use crate::report::Budget;
 use crate::summary::Summary;
+use crate::tree::{ChildKind, Listing, Totals};
 
 /// Renders a file summary: a header line, then the first and last samples.
 pub(crate) fn summary(s: &Summary, width: usize) -> String {
@@ -56,6 +58,88 @@ pub(crate) fn skipped(inputs: usize) -> String {
     format!("… skipped {inputs} {noun} (--max-output)\n")
 }
 
+/// A summary as admitted by the `--max-output` budget.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Admitted {
+    /// The summary did not fit, so none of it may be written.
+    Skipped,
+    /// Every line fit.
+    Complete(String),
+    /// Children stopped at the budget; the text ends with the `… +N more` line.
+    Cut(String),
+}
+
+/// Renders a directory summary: a header with tree totals, then one line per child cut to
+/// `width`, admitting each line against `budget`.
+pub(crate) fn directory(listing: &Listing, width: usize, budget: &mut Budget) -> Admitted {
+    let name = clean(listing.name.as_bytes(), usize::MAX);
+    let slash = if name.ends_with('/') { "" } else { "/" };
+    let mut out = format!("{name}{slash} · {}\n", totals(listing.totals));
+    if !budget.admit(out.len()) {
+        return Admitted::Skipped;
+    }
+    let names: Vec<String> = listing
+        .children
+        .iter()
+        .map(|c| {
+            let mut name = escape(c.name.as_encoded_bytes());
+            if matches!(c.kind, ChildKind::Dir(_)) {
+                name.push('/');
+            }
+            name
+        })
+        .collect();
+    let pad = names.iter().map(|n| n.chars().count()).max().unwrap_or(0);
+    for (i, (child, name)) in listing.children.iter().zip(&names).enumerate() {
+        let mut line = cut(format!("  {name:<pad$}  {}", fields(&child.kind)), width);
+        line.push('\n');
+        if !budget.admit(line.len()) {
+            let more = listing.children.len() - i;
+            out += &format!("  … +{} more (--max-output)\n", fmt_count(more as u64));
+            return Admitted::Cut(out);
+        }
+        out += &line;
+    }
+    Admitted::Complete(out)
+}
+
+fn totals(t: Totals) -> String {
+    let files = if t.files == 1 { "file" } else { "files" };
+    let mut s = format!(
+        "{} {files} · {} {} · {}",
+        fmt_count(t.files),
+        fmt_count(t.lines),
+        line_noun(t.lines),
+        fmt_size(t.bytes)
+    );
+    if t.unreadable > 0 {
+        s += &format!(" · {} unreadable", fmt_count(t.unreadable));
+    }
+    s
+}
+
+fn fields(kind: &ChildKind) -> String {
+    match kind {
+        ChildKind::Dir(t) => totals(*t),
+        ChildKind::Text { count, hint } => {
+            let lines = count.lines();
+            let mut s = format!(
+                "{} {} · {}",
+                fmt_count(lines),
+                line_noun(lines),
+                fmt_size(count.bytes())
+            );
+            if let Some(hint) = hint {
+                s += " · ";
+                s += &escape(hint);
+            }
+            s
+        }
+        ChildKind::Binary { bytes } => format!("{} · binary", fmt_size(*bytes)),
+        ChildKind::Unreadable => "unreadable".to_owned(),
+    }
+}
+
 fn line_noun(n: u64) -> &'static str {
     if n == 1 { "line" } else { "lines" }
 }
@@ -63,6 +147,10 @@ fn line_noun(n: u64) -> &'static str {
 /// Escapes control characters so raw bytes never reach the terminal, then cuts
 /// to `width` characters.
 fn clean(raw: &[u8], width: usize) -> String {
+    cut(escape(raw), width)
+}
+
+fn escape(raw: &[u8]) -> String {
     let mut s = String::new();
     for c in String::from_utf8_lossy(raw).chars() {
         if c.is_control() && c != '\t' {
@@ -71,6 +159,11 @@ fn clean(raw: &[u8], width: usize) -> String {
             s.push(c);
         }
     }
+    s
+}
+
+/// Cuts `s` to `width` characters, the last kept one replaced by `…`.
+fn cut(mut s: String, width: usize) -> String {
     if s.chars().count() > width {
         let cut = s
             .char_indices()
@@ -112,87 +205,4 @@ fn fmt_size(b: u64) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::summary::scan;
-
-    #[test]
-    fn summary_format() {
-        let s = scan("t".into(), &b"a,b\n1,2\n"[..], 1).unwrap();
-        assert_eq!(
-            summary(&s, 120),
-            "t · 2 lines · 8 B\nfirst: a,b\nlast:  1,2\n"
-        );
-        let s = scan("t".into(), &b"x"[..], 1).unwrap();
-        assert_eq!(summary(&s, 120), "t · 1 line · 1 B\nfirst: x\n");
-    }
-
-    #[test]
-    fn passthrough_line() {
-        assert_eq!(
-            passthrough("stdin", Count::of(b"a\nb\n")),
-            "[stdin] 2 lines · 4 B\n"
-        );
-        assert_eq!(
-            passthrough("input", Count::of(b"a\n")),
-            "[input] 1 line · 2 B\n"
-        );
-        assert_eq!(passthrough("grep", Count::of(b"")), "[grep] 0 lines\n");
-        assert_eq!(
-            passthrough("x", Count::of(&b"\n".repeat(1_204_332))),
-            "[x] 1,204,332 lines · 1.1 MiB\n"
-        );
-        assert_eq!(
-            passthrough("\u{1b}[31mx", Count::of(b"a")),
-            "[\\u{1b}[31mx] 1 line · 1 B\n"
-        );
-    }
-
-    #[test]
-    fn partial_line() {
-        assert_eq!(
-            partial("stdin", Count::of(b"a\nb\n")),
-            "[stdin] ≥ 2 lines · partial: downstream closed early\n"
-        );
-        assert_eq!(
-            partial("stdin", Count::of(b"y\n")),
-            "[stdin] ≥ 1 line · partial: downstream closed early\n"
-        );
-        assert_eq!(
-            partial("stdin", Count::of(b"")),
-            "[stdin] ≥ 0 lines · partial: downstream closed early\n"
-        );
-        assert_eq!(
-            partial("gen", Count::of(&b"y\n".repeat(32_768))),
-            "[gen] ≥ 32,768 lines · partial: downstream closed early\n"
-        );
-        assert_eq!(
-            partial("\u{1b}[31mx", Count::of(b"a")),
-            "[\\u{1b}[31mx] ≥ 1 line · partial: downstream closed early\n"
-        );
-    }
-
-    #[test]
-    fn skipped_notice_singular_and_plural() {
-        assert_eq!(skipped(1), "… skipped 1 input (--max-output)\n");
-        assert_eq!(skipped(3), "… skipped 3 inputs (--max-output)\n");
-    }
-
-    #[test]
-    fn clean_escapes_and_cuts() {
-        assert_eq!(clean(b"a\x1b[31mb", 120), "a\\u{1b}[31mb");
-        assert_eq!(clean("héllo wörld".as_bytes(), 5), "héll…");
-        assert_eq!(clean(b"abc", 3), "abc");
-    }
-
-    #[test]
-    fn formats_numbers() {
-        assert_eq!(fmt_count(0), "0");
-        assert_eq!(fmt_count(48_213), "48,213");
-        assert_eq!(fmt_count(1_204_332), "1,204,332");
-        assert_eq!(fmt_size(1023), "1023 B");
-        assert_eq!(fmt_size(1024), "1.0 KiB");
-        assert_eq!(fmt_size(3_251_034), "3.1 MiB");
-        assert_eq!(fmt_size(187 * 1024 * 1024), "187 MiB");
-    }
-}
+mod tests;

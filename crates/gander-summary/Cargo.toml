@@ -1,0 +1,15 @@
+[package]
+name = "gander-summary"
+version = "0.0.0"
+description = "File summaries for gander"
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+gander-count.workspace = true
+gander-detect.workspace = true
+
+[lints]
+workspace = true

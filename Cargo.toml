@@ -1,24 +1,27 @@
-[package]
-name = "gander-cli"
-version = "0.1.0"
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
 edition = "2024"
-description = "Summarize a file or stream at a glance"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/ErickJ3/gander"
 
-[[bin]]
-name = "gander"
-path = "src/main.rs"
-
-[dependencies]
+[workspace.dependencies]
 clap = { version = "4.6", features = ["derive"] }
+gander-count = { path = "crates/gander-count" }
+gander-detect = { path = "crates/gander-detect" }
+gander-init = { path = "crates/gander-init" }
+gander-render = { path = "crates/gander-render" }
+gander-summary = { path = "crates/gander-summary" }
+gander-tree = { path = "crates/gander-tree" }
 ignore = "0.4.33"
 log = { version = "0.4", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 thiserror = "2"
 
-[lints.rust]
+[workspace.lints.rust]
 missing_debug_implementations = "warn"
 missing_docs = "warn"
 unreachable_pub = "warn"
@@ -28,7 +31,7 @@ unused_macro_rules = "warn"
 meta_variable_misuse = "warn"
 macro_use_extern_crate = "warn"
 
-[lints.clippy]
+[workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 too_many_lines = "warn"
 doc_markdown = "warn"

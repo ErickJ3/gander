@@ -1,0 +1,19 @@
+[package]
+name = "gander-render"
+version = "0.0.0"
+description = "Summary text and JSON for gander"
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+gander-count.workspace = true
+gander-detect.workspace = true
+gander-summary.workspace = true
+gander-tree.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

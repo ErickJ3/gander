@@ -1,0 +1,224 @@
+//! Directory summaries: tree totals folded into one entry per direct child.
+
+use crate::listing::{Body, Child, ChildKind, Hidden, Listing, Totals};
+use crate::query::Fold;
+use gander_count::Count;
+use gander_detect::{WINDOW, is_binary};
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
+use std::io::{self, Read};
+use std::path::Path;
+
+/// Bytes read per step.
+const BUF: usize = 64 * 1024;
+
+/// One file as read: its counts and its first [`WINDOW`] bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Scanned {
+    count: Count,
+    head: Vec<u8>,
+}
+
+/// Reads `r` to the end, counting lines and bytes and keeping the first [`WINDOW`] bytes.
+///
+/// # Errors
+///
+/// Returns the first read error other than [`io::ErrorKind::Interrupted`].
+pub fn scan(mut r: impl Read) -> io::Result<Scanned> {
+    let mut buf = vec![0; BUF];
+    let mut head = Vec::new();
+    let mut count = Count::default();
+    loop {
+        let k = match r.read(&mut buf) {
+            Ok(0) => break,
+            Ok(k) => k,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        let chunk = &buf[..k];
+        count.feed(chunk);
+        if head.len() < WINDOW {
+            head.extend_from_slice(&chunk[..k.min(WINDOW - head.len())]);
+        }
+    }
+    Ok(Scanned { count, head })
+}
+
+/// A directory being walked: totals for the whole tree, folded into its direct children as
+/// entries arrive, so memory grows with the number of children, not of files.
+#[derive(Debug)]
+pub struct Tree {
+    name: String,
+    totals: Totals,
+    children: BTreeMap<OsString, ChildKind>,
+    /// Takes every file and failure instead of `children` when a query is active.
+    fold: Option<Fold>,
+    hidden: u64,
+    hidden_names: Vec<Hidden>,
+}
+
+impl Tree {
+    /// Returns an empty tree for the directory shown as `name`, with one entry per direct
+    /// child.
+    #[must_use]
+    pub fn new(name: String) -> Self {
+        Self {
+            name,
+            totals: Totals::default(),
+            children: BTreeMap::new(),
+            fold: None,
+            hidden: 0,
+            hidden_names: Vec::new(),
+        }
+    }
+
+    /// Returns a tree whose body is the query body `fold` builds.
+    #[must_use]
+    pub fn with_fold(name: String, fold: Fold) -> Self {
+        Self {
+            fold: Some(fold),
+            ..Self::new(name)
+        }
+    }
+
+    /// Records `n` entries the walk skipped as hidden or ignored anywhere in the tree, of
+    /// which `direct` are direct children.
+    pub(crate) fn hide(&mut self, n: u64, direct: impl IntoIterator<Item = Hidden>) {
+        self.hidden += n;
+        self.hidden_names.extend(direct);
+    }
+
+    /// Adds the file at `path`, relative to the root, to the root and its direct child.
+    pub fn record(&mut self, path: &Path, file: &Scanned) {
+        let binary = is_binary(&file.head);
+        let delta = Totals {
+            files: 1,
+            lines: if binary { 0 } else { file.count.lines() },
+            bytes: file.count.bytes(),
+            unreadable: 0,
+        };
+        self.totals += delta;
+        let kind = if binary {
+            ChildKind::Binary {
+                bytes: file.count.bytes(),
+            }
+        } else {
+            ChildKind::Text {
+                count: file.count,
+                hint: hint(&file.head).map(<[u8]>::to_vec),
+            }
+        };
+        if let Some(fold) = &mut self.fold {
+            fold.record(path, kind, delta);
+            return;
+        }
+        let Some((name, nested)) = split(path) else {
+            return;
+        };
+        if nested {
+            self.add_to_dir(name, delta);
+        } else {
+            self.children.insert(name.to_owned(), kind);
+        }
+    }
+
+    /// Adds the directory at `path`, relative to the root, so an empty one still gets a line.
+    pub fn record_dir(&mut self, path: &Path) {
+        if self.fold.is_some() {
+            return;
+        }
+        if let Some((name, _)) = split(path) {
+            self.add_to_dir(name, Totals::default());
+        }
+    }
+
+    /// Marks the entry at `path`, relative to the root, as unreadable.
+    pub fn fail(&mut self, path: &Path) {
+        let delta = Totals {
+            unreadable: 1,
+            ..Totals::default()
+        };
+        self.totals += delta;
+        if let Some(fold) = &mut self.fold {
+            fold.fail(path);
+            return;
+        }
+        let Some((name, nested)) = split(path) else {
+            return;
+        };
+        match self.children.get_mut(name) {
+            Some(ChildKind::Dir(totals)) => *totals += delta,
+            _ if nested => self.add_to_dir(name, delta),
+            _ => {
+                self.children.insert(name.to_owned(), ChildKind::Unreadable);
+            }
+        }
+    }
+
+    fn add_to_dir(&mut self, name: &OsStr, delta: Totals) {
+        match self.children.get_mut(name) {
+            Some(ChildKind::Dir(totals)) => *totals += delta,
+            _ => {
+                self.children.insert(name.to_owned(), ChildKind::Dir(delta));
+            }
+        }
+    }
+
+    /// Returns the listing: the query body when a query is active, otherwise directories
+    /// first, then files, each by size descending, ties by name.
+    #[must_use]
+    pub fn into_listing(self) -> Listing {
+        let body = match self.fold {
+            Some(fold) => fold.into_body(self.totals.files),
+            None => Body::Children(sorted(self.children)),
+        };
+        let mut hidden_names = self.hidden_names;
+        hidden_names.sort_by(|a, b| {
+            let (a, b) = (a.name.as_encoded_bytes(), b.name.as_encoded_bytes());
+            (a.starts_with(b"."), a).cmp(&(b.starts_with(b"."), b))
+        });
+        Listing {
+            name: self.name,
+            totals: self.totals,
+            body,
+            hidden: self.hidden,
+            hidden_names,
+        }
+    }
+}
+
+fn sorted(children: BTreeMap<OsString, ChildKind>) -> Vec<Child> {
+    let mut children: Vec<Child> = children
+        .into_iter()
+        .map(|(name, kind)| Child { name, kind })
+        .collect();
+    // BTreeMap order is by name, and the sort is stable, so ties stay by name.
+    children.sort_by_key(|c| {
+        (
+            !matches!(c.kind, ChildKind::Dir(_)),
+            Reverse(c.kind.bytes()),
+        )
+    });
+    children
+}
+
+/// Returns the direct child `path` belongs to and whether `path` lies below it, or `None`
+/// for the root itself.
+fn split(path: &Path) -> Option<(&OsStr, bool)> {
+    let mut parts = path.iter();
+    let name = parts.next()?;
+    Some((name, parts.next().is_some()))
+}
+
+/// Returns the first line of `head` holding a non-whitespace byte, without its leading
+/// whitespace and trailing `\r`.
+pub(crate) fn hint(head: &[u8]) -> Option<&[u8]> {
+    head.split(|&b| b == b'\n')
+        .map(|line| line.trim_ascii_start())
+        .find(|line| !line.is_empty())
+        .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
+}
+
+#[cfg(test)]
+mod tests;

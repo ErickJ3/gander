@@ -1,0 +1,15 @@
+[package]
+name = "gander-detect"
+version = "0.0.0"
+description = "Format detection for gander"
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

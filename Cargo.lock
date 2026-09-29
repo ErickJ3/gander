@@ -147,10 +147,65 @@ name = "gander-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "gander-count",
+ "gander-init",
+ "gander-render",
+ "gander-summary",
+ "gander-tree",
  "ignore",
  "log",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "gander-count"
+version = "0.0.0"
+
+[[package]]
+name = "gander-detect"
+version = "0.0.0"
+dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "gander-init"
+version = "0.0.0"
+dependencies = [
+ "log",
+ "thiserror",
+]
+
+[[package]]
+name = "gander-render"
+version = "0.0.0"
+dependencies = [
+ "gander-count",
+ "gander-detect",
+ "gander-summary",
+ "gander-tree",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "gander-summary"
+version = "0.0.0"
+dependencies = [
+ "gander-count",
+ "gander-detect",
+]
+
+[[package]]
+name = "gander-tree"
+version = "0.0.0"
+dependencies = [
+ "gander-count",
+ "gander-detect",
+ "ignore",
+ "log",
  "thiserror",
 ]
 

@@ -24,6 +24,17 @@ pub enum Error {
         /// Why reading it failed.
         source: io::Error,
     },
+    /// Entries inside a directory argument could not be read; the rest was summarized.
+    ReadTree {
+        /// The directory argument.
+        input: Input,
+        /// How many entries could not be read.
+        failed: u64,
+        /// Path of the first entry that could not be read.
+        first: PathBuf,
+        /// Why reading `first` failed.
+        source: io::Error,
+    },
     /// Copying input to stdout failed for a reason other than a closed stdout.
     WriteStdout(io::Error),
     /// Writing a summary failed.
@@ -44,6 +55,19 @@ impl fmt::Display for Error {
             Self::Usage(e) => e.fmt(f),
             Self::CreateOutput { path, .. } => path.display().fmt(f),
             Self::Read { input, .. } => input.fmt(f),
+            Self::ReadTree {
+                input,
+                failed,
+                first,
+                ..
+            } => {
+                let noun = if *failed == 1 { "entry" } else { "entries" };
+                write!(
+                    f,
+                    "{input}: {failed} {noun} could not be read, first: {}",
+                    first.display()
+                )
+            }
             Self::WriteStdout(_) => f.write_str("failed to write stdout"),
             Self::WriteSummary(_) => f.write_str("failed to write summary"),
         }
@@ -56,6 +80,7 @@ impl StdError for Error {
             Self::Usage(_) => None,
             Self::CreateOutput { source, .. }
             | Self::Read { source, .. }
+            | Self::ReadTree { source, .. }
             | Self::WriteStdout(source)
             | Self::WriteSummary(source) => Some(source),
         }
@@ -149,6 +174,24 @@ mod tests {
                     source: io_error(),
                 },
                 "stdin: boom",
+            ),
+            (
+                Error::ReadTree {
+                    input: Input::Path("p".into()),
+                    failed: 2,
+                    first: "p/locked".into(),
+                    source: io_error(),
+                },
+                "p: 2 entries could not be read, first: p/locked: boom",
+            ),
+            (
+                Error::ReadTree {
+                    input: Input::Path("p".into()),
+                    failed: 1,
+                    first: "p/x".into(),
+                    source: io_error(),
+                },
+                "p: 1 entry could not be read, first: p/x: boom",
             ),
             (
                 Error::WriteStdout(io_error()),

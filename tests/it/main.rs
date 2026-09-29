@@ -4,6 +4,7 @@
     reason = "test setup helpers panic on failure, which fails the calling test"
 )]
 
+mod directory;
 mod helpers;
 mod passthrough;
 mod summarize;

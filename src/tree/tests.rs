@@ -1,0 +1,144 @@
+//! Unit tests for tree totals, child order, hints, and binary detection.
+
+use super::*;
+
+fn file(content: &[u8]) -> Scanned {
+    scan(content).unwrap()
+}
+
+fn totals(files: u64, lines: u64, bytes: u64, unreadable: u64) -> Totals {
+    Totals {
+        files,
+        lines,
+        bytes,
+        unreadable,
+    }
+}
+
+fn child(listing: &Listing, name: &str) -> ChildKind {
+    listing
+        .children
+        .iter()
+        .find(|c| c.name == name)
+        .map(|c| c.kind.clone())
+        .unwrap()
+}
+
+fn names(listing: &Listing) -> Vec<&OsStr> {
+    listing
+        .children
+        .iter()
+        .map(|c| c.name.as_os_str())
+        .collect()
+}
+
+#[test]
+fn hint_skips_blank_lines_and_leading_whitespace() {
+    assert_eq!(hint(b"\n\n  hello\n"), Some(&b"hello"[..]));
+    assert_eq!(hint(b"\t \n\t//! alpha  \nb"), Some(&b"//! alpha  "[..]));
+}
+
+#[test]
+fn hint_strips_trailing_cr() {
+    assert_eq!(hint(b"\r\n  a\r\nb\r\n"), Some(&b"a"[..]));
+}
+
+#[test]
+fn blank_only_input_has_no_hint() {
+    assert_eq!(hint(b"\n  \n"), None);
+    assert_eq!(hint(b""), None);
+}
+
+#[test]
+fn nul_marks_binary() {
+    assert!(is_binary(b"\0\x01"));
+    assert!(is_binary(b"text\0"));
+    assert!(!is_binary(b"\xff\xfe text"));
+    assert!(!is_binary(b""));
+}
+
+#[test]
+fn scan_keeps_only_the_head() {
+    let mut input = vec![b'a'; HEAD + BUF];
+    input.push(0);
+    let s = file(&input);
+    assert_eq!(s.count.bytes(), input.len() as u64);
+    assert_eq!(s.head.len(), HEAD);
+    assert!(!is_binary(&s.head));
+}
+
+#[test]
+fn record_adds_to_root_and_direct_child() {
+    let mut tree = Tree::new("d".into());
+    tree.record(Path::new("x.txt"), &file(b"\n\n  hello\n"));
+    let listing = tree.into_sorted();
+    assert_eq!(listing.totals, totals(1, 3, 10, 0));
+    assert_eq!(
+        child(&listing, "x.txt"),
+        ChildKind::Text {
+            count: Count::of(b"\n\n  hello\n"),
+            hint: Some(b"hello".to_vec()),
+        }
+    );
+}
+
+#[test]
+fn nested_file_counts_in_its_top_level_child() {
+    let mut tree = Tree::new("d".into());
+    tree.record_dir(Path::new("sub"));
+    tree.record_dir(Path::new("sub/deep"));
+    tree.record(Path::new("sub/a.rs"), &file(b"//! alpha\n"));
+    tree.record(Path::new("sub/deep/b.rs"), &file(b"b\nb\n"));
+    tree.record_dir(Path::new("empty"));
+    let listing = tree.into_sorted();
+    assert_eq!(listing.totals, totals(2, 3, 14, 0));
+    assert_eq!(child(&listing, "sub"), ChildKind::Dir(totals(2, 3, 14, 0)));
+    assert_eq!(child(&listing, "empty"), ChildKind::Dir(Totals::default()));
+    assert_eq!(listing.children.len(), 2);
+}
+
+#[test]
+fn binary_adds_files_and_bytes_but_not_lines() {
+    let mut tree = Tree::new("d".into());
+    tree.record(Path::new("y.bin"), &file(b"\0\x01\n"));
+    tree.record(Path::new("sub/z.bin"), &file(b"\0\n\n"));
+    let listing = tree.into_sorted();
+    assert_eq!(listing.totals, totals(2, 0, 6, 0));
+    assert_eq!(child(&listing, "y.bin"), ChildKind::Binary { bytes: 3 });
+    assert_eq!(child(&listing, "sub"), ChildKind::Dir(totals(1, 0, 3, 0)));
+}
+
+#[test]
+fn fail_marks_root_and_child_unreadable() {
+    let mut tree = Tree::new("p".into());
+    tree.record(Path::new("ok.txt"), &file(b"ok\n"));
+    tree.record_dir(Path::new("locked"));
+    tree.fail(Path::new("locked"));
+    tree.fail(Path::new("secret.txt"));
+    tree.record_dir(Path::new("sub"));
+    tree.fail(Path::new("sub/deep/x"));
+    tree.fail(Path::new(""));
+    let listing = tree.into_sorted();
+    assert_eq!(listing.totals, totals(1, 1, 3, 4));
+    assert_eq!(
+        child(&listing, "locked"),
+        ChildKind::Dir(totals(0, 0, 0, 1))
+    );
+    assert_eq!(child(&listing, "sub"), ChildKind::Dir(totals(0, 0, 0, 1)));
+    assert_eq!(child(&listing, "secret.txt"), ChildKind::Unreadable);
+}
+
+#[test]
+fn dirs_first_then_size_descending_then_name() {
+    let mut tree = Tree::new("o".into());
+    tree.record(Path::new("c.txt"), &file(&[b'c'; 5]));
+    tree.record(Path::new("small/f"), &file(&[b's'; 1]));
+    tree.record(Path::new("a.txt"), &file(&[b'a'; 5]));
+    tree.record(Path::new("large/f"), &file(&[b'l'; 100]));
+    tree.record(Path::new("b.txt"), &file(&[b'b'; 50]));
+    let listing = tree.into_sorted();
+    assert_eq!(
+        names(&listing),
+        ["large", "small", "b.txt", "a.txt", "c.txt"]
+    );
+}

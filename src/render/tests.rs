@@ -1,0 +1,227 @@
+//! Unit tests for summary rendering: layouts, number formats, escaping, and bounds.
+
+use super::*;
+use crate::summary::scan;
+use crate::tree::{self, Tree};
+use std::num::NonZeroUsize;
+use std::path::Path;
+
+fn listing(name: &str, files: &[(&str, &[u8])]) -> Listing {
+    let mut tree = Tree::new(name.into());
+    for (path, content) in files {
+        tree.record(Path::new(path), &tree::scan(*content).unwrap());
+    }
+    tree.into_sorted()
+}
+
+fn unlimited(listing: &Listing, width: usize) -> String {
+    match directory(listing, width, &mut Budget::new(None)) {
+        Admitted::Complete(text) => Some(text),
+        Admitted::Skipped | Admitted::Cut(_) => None,
+    }
+    .expect("an unlimited budget admits every line")
+}
+
+#[test]
+fn mixed_directory_layout() {
+    let d = listing(
+        "d",
+        &[
+            ("sub/a.rs", b"//! alpha\n"),
+            ("sub/b.rs", b"b\nb\n"),
+            ("x.txt", b"\n\n  hello\n"),
+            ("y.bin", b"\0\x01"),
+        ],
+    );
+    assert_eq!(
+        unlimited(&d, 120),
+        "d/ · 4 files · 6 lines · 26 B\n\
+         \x20 sub/   2 files · 3 lines · 14 B\n\
+         \x20 x.txt  3 lines · 10 B · hello\n\
+         \x20 y.bin  2 B · binary\n"
+    );
+}
+
+#[test]
+fn empty_directory_header_only() {
+    assert_eq!(
+        unlimited(&listing("e/", &[]), 120),
+        "e/ · 0 files · 0 lines · 0 B\n"
+    );
+}
+
+#[test]
+fn singular_counts_and_padding() {
+    let s = listing("s", &[("one.txt", b"x"), ("z.txt", b"")]);
+    assert_eq!(
+        unlimited(&s, 120),
+        "s/ · 2 files · 1 line · 1 B\n\
+         \x20 one.txt  1 line · 1 B · x\n\
+         \x20 z.txt    0 lines · 0 B\n"
+    );
+    let one = listing("o", &[("sub/a", b"a\n")]);
+    assert_eq!(
+        unlimited(&one, 120),
+        "o/ · 1 file · 1 line · 2 B\n  sub/  1 file · 1 line · 2 B\n"
+    );
+}
+
+#[test]
+fn blank_only_file_has_no_hint() {
+    let b = listing("b", &[("blank", b"\n  \n")]);
+    assert_eq!(
+        unlimited(&b, 120),
+        "b/ · 1 file · 2 lines · 4 B\n  blank  2 lines · 4 B\n"
+    );
+}
+
+#[test]
+fn unreadable_child_and_header_suffix() {
+    let mut tree = Tree::new("p".into());
+    tree.record(Path::new("ok.txt"), &tree::scan(&b"ok\n"[..]).unwrap());
+    tree.record_dir(Path::new("locked"));
+    tree.fail(Path::new("locked"));
+    tree.fail(Path::new("secret.txt"));
+    assert_eq!(
+        unlimited(&tree.into_sorted(), 120),
+        "p/ · 1 file · 1 line · 3 B · 2 unreadable\n\
+         \x20 locked/     0 files · 0 lines · 0 B · 1 unreadable\n\
+         \x20 ok.txt      1 line · 3 B · ok\n\
+         \x20 secret.txt  unreadable\n"
+    );
+}
+
+#[test]
+fn child_line_cut_to_width_including_indent() {
+    let long = [b'h'; 300];
+    let d = listing("d", &[("f", &long)]);
+    let text = unlimited(&d, 40);
+    let line = text.lines().nth(1).unwrap();
+    assert_eq!(line.chars().count(), 40);
+    assert!(line.starts_with("  f  1 line · 300 B · hhh"), "{line:?}");
+    assert!(line.ends_with('…'), "{line:?}");
+}
+
+#[test]
+fn header_is_not_cut() {
+    let d = listing("a-long-directory-name", &[("f", b"x")]);
+    let text = unlimited(&d, 10);
+    assert_eq!(
+        text.lines().next(),
+        Some("a-long-directory-name/ · 1 file · 1 line · 1 B")
+    );
+}
+
+#[test]
+fn control_characters_in_hint_and_name_escaped() {
+    let d = listing("d", &[("\x1bn", b"a\x1b[31mb\n")]);
+    assert_eq!(
+        unlimited(&d, 120),
+        "d/ · 1 file · 1 line · 8 B\n  \\u{1b}n  1 line · 8 B · a\\u{1b}[31mb\n"
+    );
+}
+
+#[test]
+fn children_cut_with_more_notice() {
+    let files: Vec<(String, &[u8])> = (0..10).map(|i| (format!("f{i}"), &b"x"[..])).collect();
+    let files: Vec<(&str, &[u8])> = files.iter().map(|(n, c)| (n.as_str(), *c)).collect();
+    let d = listing("d", &files);
+    let header = "d/ · 10 files · 10 lines · 10 B\n";
+    let child = "  f0  1 line · 1 B · x\n";
+    let mut budget = Budget::new(NonZeroUsize::new(header.len() + 3 * child.len()));
+    assert_eq!(
+        directory(&d, 120, &mut budget),
+        Admitted::Cut(format!(
+            "{header}{child}  f1  1 line · 1 B · x\n  f2  1 line · 1 B · x\n  … +7 more (--max-output)\n"
+        ))
+    );
+    assert!(!budget.admit(1));
+}
+
+#[test]
+fn header_refused_is_skipped() {
+    let d = listing("d", &[("f", b"x")]);
+    let mut budget = Budget::new(NonZeroUsize::new(5));
+    assert_eq!(directory(&d, 120, &mut budget), Admitted::Skipped);
+    assert!(budget.admit(5));
+}
+
+#[test]
+fn summary_format() {
+    let s = scan("t".into(), &b"a,b\n1,2\n"[..], 1).unwrap();
+    assert_eq!(
+        summary(&s, 120),
+        "t · 2 lines · 8 B\nfirst: a,b\nlast:  1,2\n"
+    );
+    let s = scan("t".into(), &b"x"[..], 1).unwrap();
+    assert_eq!(summary(&s, 120), "t · 1 line · 1 B\nfirst: x\n");
+}
+
+#[test]
+fn passthrough_line() {
+    assert_eq!(
+        passthrough("stdin", Count::of(b"a\nb\n")),
+        "[stdin] 2 lines · 4 B\n"
+    );
+    assert_eq!(
+        passthrough("input", Count::of(b"a\n")),
+        "[input] 1 line · 2 B\n"
+    );
+    assert_eq!(passthrough("grep", Count::of(b"")), "[grep] 0 lines\n");
+    assert_eq!(
+        passthrough("x", Count::of(&b"\n".repeat(1_204_332))),
+        "[x] 1,204,332 lines · 1.1 MiB\n"
+    );
+    assert_eq!(
+        passthrough("\u{1b}[31mx", Count::of(b"a")),
+        "[\\u{1b}[31mx] 1 line · 1 B\n"
+    );
+}
+
+#[test]
+fn partial_line() {
+    assert_eq!(
+        partial("stdin", Count::of(b"a\nb\n")),
+        "[stdin] ≥ 2 lines · partial: downstream closed early\n"
+    );
+    assert_eq!(
+        partial("stdin", Count::of(b"y\n")),
+        "[stdin] ≥ 1 line · partial: downstream closed early\n"
+    );
+    assert_eq!(
+        partial("stdin", Count::of(b"")),
+        "[stdin] ≥ 0 lines · partial: downstream closed early\n"
+    );
+    assert_eq!(
+        partial("gen", Count::of(&b"y\n".repeat(32_768))),
+        "[gen] ≥ 32,768 lines · partial: downstream closed early\n"
+    );
+    assert_eq!(
+        partial("\u{1b}[31mx", Count::of(b"a")),
+        "[\\u{1b}[31mx] ≥ 1 line · partial: downstream closed early\n"
+    );
+}
+
+#[test]
+fn skipped_notice_singular_and_plural() {
+    assert_eq!(skipped(1), "… skipped 1 input (--max-output)\n");
+    assert_eq!(skipped(3), "… skipped 3 inputs (--max-output)\n");
+}
+
+#[test]
+fn clean_escapes_and_cuts() {
+    assert_eq!(clean(b"a\x1b[31mb", 120), "a\\u{1b}[31mb");
+    assert_eq!(clean("héllo wörld".as_bytes(), 5), "héll…");
+    assert_eq!(clean(b"abc", 3), "abc");
+}
+
+#[test]
+fn formats_numbers() {
+    assert_eq!(fmt_count(0), "0");
+    assert_eq!(fmt_count(48_213), "48,213");
+    assert_eq!(fmt_count(1_204_332), "1,204,332");
+    assert_eq!(fmt_size(1023), "1023 B");
+    assert_eq!(fmt_size(1024), "1.0 KiB");
+    assert_eq!(fmt_size(3_251_034), "3.1 MiB");
+    assert_eq!(fmt_size(187 * 1024 * 1024), "187 MiB");
+}

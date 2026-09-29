@@ -12,6 +12,8 @@ mod render;
 mod report;
 mod summarize;
 mod summary;
+mod tree;
+mod walk;
 use config::Mode;
 pub use config::{Config, Input, Terminal};
 pub use error::{Error, UsageError};

@@ -127,28 +127,9 @@ fn unimplemented_flags_exit_2_and_copy_nothing() {
 #[cfg(unix)]
 mod unix {
     use std::fs::{self, File, OpenOptions};
-    use std::process::{Command, Output, Stdio};
-    use std::thread;
-    use std::time::{Duration, Instant};
+    use std::process::Command;
 
-    use crate::helpers::{BIN, binary_fixture, gander, scratch, text};
-
-    fn wait_with_timeout(mut command: Command) -> Output {
-        let mut child = command
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while child.try_wait().unwrap().is_none() {
-            if Instant::now() > deadline {
-                child.kill().unwrap();
-                break;
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-        child.wait_with_output().unwrap()
-    }
+    use crate::helpers::{BIN, binary_fixture, gander, scratch, text, wait_with_timeout};
 
     #[test]
     fn unreadable_stdin_exits_1() {

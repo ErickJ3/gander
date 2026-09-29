@@ -1,6 +1,7 @@
 //! Command-line arguments, owned by the binary.
 
 use clap::{Args, Parser, Subcommand};
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 /// Summarize a file or stream at a glance.
@@ -52,6 +53,14 @@ pub(crate) struct Cli {
     /// Write the summary to FILE
     #[arg(short = 'o', value_name = "FILE")]
     pub(crate) output: Option<PathBuf>,
+
+    /// In directories, count only files matching PATTERN; `!` excludes, repeatable
+    #[arg(long, value_name = "PATTERN")]
+    pub(crate) glob: Vec<String>,
+
+    /// In directories, list the K largest files
+    #[arg(long, value_name = "K")]
+    pub(crate) top: Option<NonZeroUsize>,
 }
 
 /// A subcommand, recognized only as the first argument.

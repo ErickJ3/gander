@@ -86,7 +86,7 @@ fn entry_noun(n: u64) -> &'static str {
 }
 
 /// An invocation `gander` refuses before reading any input.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum UsageError {
     /// No file arguments and stdin is a terminal.
     #[error("no input (pass a FILE or pipe data in)")]
@@ -97,6 +97,17 @@ pub enum UsageError {
     /// The named feature is not implemented yet.
     #[error("{0} is not implemented yet")]
     NotImplemented(&'static str),
+    /// A `--glob` pattern is empty.
+    #[error("empty --glob pattern")]
+    EmptyGlob,
+    /// A `--glob` pattern is not a valid glob.
+    #[error("invalid --glob pattern")]
+    InvalidGlob {
+        /// The pattern as given.
+        pattern: String,
+        /// Why it does not compile.
+        source: ignore::Error,
+    },
 }
 
 #[derive(Debug)]
@@ -199,6 +210,19 @@ mod tests {
                 "AGENTS.md: boom",
             ),
             (Error::NoHome, "cannot find a home directory for -g"),
+            (UsageError::EmptyGlob.into(), "empty --glob pattern"),
+            (
+                UsageError::InvalidGlob {
+                    pattern: "a[".into(),
+                    source: ignore::Error::Glob {
+                        glob: Some("a[".into()),
+                        err: "unclosed character class; missing ']'".into(),
+                    },
+                }
+                .into(),
+                "invalid --glob pattern: error parsing glob 'a[': unclosed character class; \
+                 missing ']'",
+            ),
         ];
         for (error, chain) in cases {
             assert_eq!(error.chain().to_string(), chain);

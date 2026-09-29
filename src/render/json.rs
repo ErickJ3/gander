@@ -4,8 +4,9 @@ use super::{Admitted, cut};
 use crate::detect::{Delimited, Delimiter, Format};
 use crate::report::Budget;
 use crate::summary::Summary;
-use crate::tree::{ChildKind, Listing};
+use crate::tree::{Body, ChildKind, Listing};
 use serde::Serialize;
+use std::ffi::OsStr;
 use std::fmt::Write;
 
 /// The `schema` value of every object; it goes up only on a breaking change.
@@ -40,12 +41,17 @@ struct Directory<'a> {
     schema: u32,
     source: &'a str,
     kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    glob: Option<&'a [String]>,
     partial: bool,
     files: u64,
     lines: u64,
     bytes: u64,
     unreadable: u64,
     hidden: u64,
+    /// `files` or `groups` when a query replaced the direct children.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    view: Option<&'static str>,
     children: Vec<Child>,
     #[serde(skip_serializing_if = "Option::is_none")]
     more: Option<usize>,
@@ -76,6 +82,13 @@ enum Kind {
         bytes: u64,
     },
     Unreadable,
+    /// The selected files directly in one directory.
+    Direct {
+        files: u64,
+        lines: u64,
+        bytes: u64,
+        unreadable: u64,
+    },
 }
 
 #[derive(Serialize)]
@@ -140,39 +153,89 @@ pub(crate) fn skipped(inputs: usize) -> String {
 }
 
 /// Renders the directory object, admitting the object without children and then each child
-/// against `budget`, so a cut object keeps the longest prefix of children that fits.
+/// against `budget`, so a cut object keeps the longest prefix of children that fits. `glob`
+/// holds the `--glob` patterns, when given.
 ///
 /// The `more` key of a cut object is written even though it is not admitted.
-pub(crate) fn directory(listing: &Listing, width: usize, budget: &mut Budget) -> Admitted {
+pub(crate) fn directory(
+    listing: &Listing,
+    glob: Option<&[String]>,
+    width: usize,
+    budget: &mut Budget,
+) -> Admitted {
+    let (view, children) = children(&listing.body, width);
     let mut object = Directory {
         schema: SCHEMA,
         source: &listing.name,
         kind: "directory",
+        glob,
         partial: false,
         files: listing.totals.files,
         lines: listing.totals.lines,
         bytes: listing.totals.bytes,
         unreadable: listing.totals.unreadable,
         hidden: listing.hidden,
+        view,
         children: Vec::new(),
         more: None,
     };
     if !budget.admit(to_line(&object).len()) {
         return Admitted::Skipped;
     }
-    for (i, child) in listing.children.iter().enumerate() {
-        let child = Child {
-            name: String::from_utf8_lossy(child.name.as_encoded_bytes()).into_owned(),
-            kind: kind(&child.kind, width),
-        };
+    let total = children.len();
+    for (i, child) in children.into_iter().enumerate() {
         let comma = usize::from(i > 0);
         if !budget.admit(compact(&child).len() + comma) {
-            object.more = Some(listing.children.len() - i);
+            object.more = Some(total - i);
             return Admitted::Cut(to_line(&object));
         }
         object.children.push(child);
     }
     Admitted::Complete(to_line(&object))
+}
+
+/// Returns the `view` key and the child objects for `body`, one per text line.
+fn children(body: &Body, width: usize) -> (Option<&'static str>, Vec<Child>) {
+    let entry = |name: &OsStr, kind: Kind| Child {
+        name: String::from_utf8_lossy(name.as_encoded_bytes()).into_owned(),
+        kind,
+    };
+    match body {
+        Body::Children(children) => (
+            None,
+            children
+                .iter()
+                .map(|c| entry(&c.name, self::kind(&c.kind, width)))
+                .collect(),
+        ),
+        Body::Files(files) => (
+            Some("files"),
+            files
+                .iter()
+                .map(|c| entry(&c.name, self::kind(&c.kind, width)))
+                .collect(),
+        ),
+        Body::Groups(groups) => (
+            Some("groups"),
+            groups
+                .iter()
+                .map(|g| {
+                    let t = g.totals;
+                    if g.direct {
+                        let kind = Kind::Direct {
+                            files: t.files,
+                            lines: t.lines,
+                            bytes: t.bytes,
+                            unreadable: t.unreadable,
+                        };
+                        entry(&g.label(), kind)
+                    } else {
+                        entry(&g.path, self::kind(&ChildKind::Dir(t), width))
+                    }
+                })
+                .collect(),
+        ),
+    }
 }
 
 fn kind(kind: &ChildKind, width: usize) -> Kind {

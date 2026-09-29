@@ -11,4 +11,5 @@ mod helpers;
 mod init;
 mod json;
 mod passthrough;
+mod query;
 mod summarize;

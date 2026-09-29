@@ -1,5 +1,7 @@
 //! Walking a directory argument and reading each file it counts.
 
+use crate::config::Query;
+use crate::query::Fold;
 use crate::tree::{self, Hidden, Tree};
 use ignore::WalkBuilder;
 use std::collections::HashMap;
@@ -16,16 +18,17 @@ pub(crate) struct Walked {
 }
 
 /// Walks `root`, skipping ignored and hidden entries and anything that is neither a regular
-/// file nor a directory, and reads each file once.
+/// file nor a directory, and reads each file `query` selects once.
 ///
 /// Skipped entries are counted as listed minus yielded: the walker never reports what it
 /// ignores, and a skipped directory is never listed, so nothing below it counts. The skipped
 /// direct children are the root entries left after removing each one the walker yields.
+/// Files the query leaves out are yielded, so they never count as skipped.
 ///
 /// # Errors
 ///
 /// Returns the error from listing `root` itself. Failures below it are recorded in the tree.
-pub(crate) fn walk(root: &Path) -> io::Result<Walked> {
+pub(crate) fn walk(root: &Path, query: &Query) -> io::Result<Walked> {
     // `DirEntry::file_type` does not follow symlinks, so a link to a directory gets no `/`.
     let mut unyielded: HashMap<OsString, bool> = fs::read_dir(root)?
         .flatten()
@@ -33,8 +36,13 @@ pub(crate) fn walk(root: &Path) -> io::Result<Walked> {
         .collect();
     let mut listed = unyielded.len();
     let mut yielded = 0;
+    let name = root.display().to_string();
     let mut walked = Walked {
-        tree: Tree::new(root.display().to_string()),
+        tree: if query.is_active() {
+            Tree::with_fold(name, Fold::new(query.top))
+        } else {
+            Tree::new(name)
+        },
         first_failure: None,
     };
     for entry in WalkBuilder::new(root).build() {
@@ -62,6 +70,11 @@ pub(crate) fn walk(root: &Path) -> io::Result<Walked> {
             // A listing that fails here is reported by the walker as its own error.
             listed += fs::read_dir(entry.path()).map_or(0, |dir| dir.flatten().count());
         } else if kind.is_file() {
+            if let Some(selection) = &query.selection
+                && !selection.selects(path)
+            {
+                continue;
+            }
             match File::open(entry.path()).and_then(tree::scan) {
                 Ok(file) => walked.tree.record(path, &file),
                 Err(source) => walked.fail(root, entry.path(), source),

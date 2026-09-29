@@ -1,6 +1,7 @@
 //! Unit tests for summary rendering: layouts, number formats, escaping, and bounds.
 
 use super::*;
+use crate::query::Fold;
 use crate::summary::scan;
 use crate::tree::{self, Hidden, Tree};
 use std::num::NonZeroUsize;
@@ -15,7 +16,7 @@ fn listing(name: &str, files: &[(&str, &[u8])]) -> Listing {
 }
 
 fn unlimited(listing: &Listing, width: usize) -> String {
-    match directory(listing, width, &mut Budget::new(None)) {
+    match directory(listing, None, width, &mut Budget::new(None)) {
         Admitted::Complete(text) => Some(text),
         Admitted::Skipped | Admitted::Cut(_) => None,
     }
@@ -130,7 +131,7 @@ fn children_cut_with_more_notice() {
     let child = "  f0  1 line · 1 B · x\n";
     let mut budget = Budget::new(NonZeroUsize::new(header.len() + 3 * child.len()));
     assert_eq!(
-        directory(&d, 120, &mut budget),
+        directory(&d, None, 120, &mut budget),
         Admitted::Cut(format!(
             "{header}{child}  f1  1 line · 1 B · x\n  f2  1 line · 1 B · x\n  … +7 more (--max-output)\n"
         ))
@@ -260,7 +261,7 @@ fn footer_follows_the_more_line() {
     let child = "  f0  1 line · 1 B · x\n";
     let mut budget = Budget::new(NonZeroUsize::new(header.len() + child.len()));
     assert_eq!(
-        directory(&d, 120, &mut budget),
+        directory(&d, None, 120, &mut budget),
         Admitted::Cut(format!(
             "{header}{child}  … +2 more (--max-output)\n  … 1 hidden: .env\n"
         ))
@@ -273,7 +274,7 @@ fn overflowing_footer_is_written_and_cuts() {
     let child = "  a.txt  1 line · 2 B · a\n";
     let mut budget = Budget::new(NonZeroUsize::new(header.len() + child.len()));
     assert_eq!(
-        directory(&hiding(1, &[hidden(".env", false)]), 120, &mut budget),
+        directory(&hiding(1, &[hidden(".env", false)]), None, 120, &mut budget),
         Admitted::Cut(format!("{header}{child}  … 1 hidden: .env\n"))
     );
     assert!(!budget.admit(1));
@@ -283,7 +284,7 @@ fn overflowing_footer_is_written_and_cuts() {
 fn header_refused_is_skipped() {
     let d = listing("d", &[("f", b"x")]);
     let mut budget = Budget::new(NonZeroUsize::new(5));
-    assert_eq!(directory(&d, 120, &mut budget), Admitted::Skipped);
+    assert_eq!(directory(&d, None, 120, &mut budget), Admitted::Skipped);
     assert!(budget.admit(5));
 }
 
@@ -448,5 +449,124 @@ fn column_names_are_escaped() {
     assert_eq!(
         columns(&[b"a\x1b[31m".to_vec(), b"b".to_vec()], 120),
         "columns: a\\u{1b}[31m, b\n"
+    );
+}
+
+/// Returns the listing of `files` under a query, as the walk builds it from selected files.
+fn queried(name: &str, top: Option<usize>, files: &[(&str, &[u8])]) -> Listing {
+    let fold = Fold::new(top.and_then(NonZeroUsize::new));
+    let mut tree = Tree::with_fold(name.into(), fold);
+    for (path, content) in files {
+        tree.record(Path::new(path), &tree::scan(*content).unwrap());
+    }
+    tree.into_sorted()
+}
+
+fn with_glob(listing: &Listing, glob: &[&str], width: usize, budget: &mut Budget) -> Admitted {
+    let glob: Vec<String> = glob.iter().map(|p| (*p).to_owned()).collect();
+    directory(listing, Some(&glob), width, budget)
+}
+
+fn g_files() -> Vec<(String, &'static [u8])> {
+    let mut files = vec![
+        ("src/main.ts".to_owned(), &b"x\n"[..]),
+        ("src/features/f.ts".to_owned(), b"x\n"),
+        ("src/features/ai/deep/d1.ts".to_owned(), b"x\n"),
+    ];
+    files.extend((1..=8).map(|i| (format!("src/features/pay/p{i}.ts"), &b"x\n"[..])));
+    files.extend((1..=6).map(|i| (format!("src/features/ai/a{i}.ts"), &b"x\n"[..])));
+    files.extend((1..=4).map(|i| (format!("src/lib/l{i}.ts"), &b"x\n"[..])));
+    files
+}
+
+fn g_listing() -> Listing {
+    let files = g_files();
+    let files: Vec<(&str, &[u8])> = files.iter().map(|(p, c)| (p.as_str(), *c)).collect();
+    queried("g", None, &files)
+}
+
+#[test]
+fn selection_file_lines() {
+    let q = queried(
+        "q",
+        None,
+        &[
+            ("a.ts", b"a\n"),
+            ("a.test.ts", b"t\n"),
+            ("lib/b.ts", b"b\nb\n"),
+            ("lib/_tests_/c.ts", b"c\n"),
+        ],
+    );
+    assert_eq!(
+        with_glob(&q, &["*.ts"], 120, &mut Budget::new(None)),
+        Admitted::Complete(
+            "q/ · *.ts · 4 files · 5 lines · 10 B\n  \
+             lib/b.ts          2 lines · 4 B · b\n  \
+             a.test.ts         1 line · 2 B · t\n  \
+             a.ts              1 line · 2 B · a\n  \
+             lib/_tests_/c.ts  1 line · 2 B · c\n"
+                .to_owned()
+        )
+    );
+}
+
+#[test]
+fn selection_group_lines() {
+    assert_eq!(
+        with_glob(&g_listing(), &["*.ts"], 120, &mut Budget::new(None)),
+        Admitted::Complete(
+            "g/ · *.ts · 21 files · 21 lines · 42 B\n  \
+             src/features/pay/      8 files · 8 lines · 16 B\n  \
+             src/features/ai/*      6 files · 6 lines · 12 B\n  \
+             src/lib/               4 files · 4 lines · 8 B\n  \
+             src/*                  1 file · 1 line · 2 B\n  \
+             src/features/*         1 file · 1 line · 2 B\n  \
+             src/features/ai/deep/  1 file · 1 line · 2 B\n"
+                .to_owned()
+        )
+    );
+}
+
+#[test]
+fn patterns_escaped_in_header() {
+    let q = queried("q", None, &[]);
+    assert_eq!(
+        with_glob(&q, &["*.ts", "!a\x1b"], 120, &mut Budget::new(None)),
+        Admitted::Complete("q/ · *.ts !a\\u{1b} · 0 files · 0 lines · 0 B\n".to_owned())
+    );
+}
+
+#[test]
+fn top_without_selection_keeps_the_header() {
+    let q = queried("q", Some(1), &[("a.ts", b"a\n"), ("lib/b.ts", b"b\nb\n")]);
+    assert_eq!(
+        unlimited(&q, 120),
+        "q/ · 2 files · 3 lines · 6 B\n  lib/b.ts  2 lines · 4 B · b\n"
+    );
+}
+
+#[test]
+fn long_path_cut_to_width() {
+    let path = format!("{}/x.ts", "d".repeat(200));
+    let d = queried("d", None, &[(&path, b"x\n")]);
+    let text = unlimited(&d, 40);
+    let line = text.lines().nth(1).unwrap();
+    assert_eq!(line.chars().count(), 40);
+    assert!(line.ends_with('…'));
+}
+
+#[test]
+fn group_lines_cut_by_the_budget_end_with_more_and_the_footer() {
+    let mut g = g_listing();
+    g.hidden = 1;
+    g.hidden_names = vec![hidden(".env", false)];
+    let header = "g/ · *.ts · 21 files · 21 lines · 42 B\n";
+    let first = "  src/features/pay/      8 files · 8 lines · 16 B\n";
+    let mut budget = Budget::new(NonZeroUsize::new(header.len() + first.len()));
+    assert_eq!(
+        with_glob(&g, &["*.ts"], 120, &mut budget),
+        Admitted::Cut(format!(
+            "{header}{first}  … +5 more (--max-output)\n  … 1 hidden: .env\n"
+        ))
     );
 }

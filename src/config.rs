@@ -1,6 +1,7 @@
 //! Run configuration and the choice of mode it implies.
 
 use crate::error::UsageError;
+use crate::selection::Selection;
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
@@ -30,6 +31,24 @@ pub struct Config {
     pub output: Option<PathBuf>,
     /// How summaries are written.
     pub style: Style,
+    /// What directory summaries select and rank.
+    pub query: Query,
+}
+
+/// What a directory summary selects and ranks; both parts apply only to directory arguments.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Query {
+    /// Files counted; every file the walk counts when absent.
+    pub selection: Option<Selection>,
+    /// How many of the largest files to list instead of the usual body.
+    pub top: Option<NonZeroUsize>,
+}
+
+impl Query {
+    /// Returns whether the query changes a directory summary's body.
+    pub(crate) fn is_active(&self) -> bool {
+        self.selection.is_some() || self.top.is_some()
+    }
 }
 
 /// How summaries are written.
@@ -133,45 +152,54 @@ mod tests {
         let files = file();
         for stdin in [Yes, No] {
             for stdout in [Yes, No] {
-                assert_eq!(
+                assert!(matches!(
                     Mode::select(&files, stdin, stdout),
-                    Ok(Mode::Summarize(&files))
-                );
+                    Ok(Mode::Summarize(s)) if s == files
+                ));
             }
         }
     }
 
     #[test]
     fn piped_stdin_to_terminal_is_summarized() {
-        assert_eq!(Mode::select(&[], No, Yes), Ok(Mode::Summarize(STDIN)));
+        assert!(matches!(
+            Mode::select(&[], No, Yes),
+            Ok(Mode::Summarize(STDIN))
+        ));
     }
 
     #[test]
     fn piped_stdin_to_non_terminal_passes_through() {
-        assert_eq!(Mode::select(&[], No, No), Ok(Mode::Passthrough));
+        assert!(matches!(Mode::select(&[], No, No), Ok(Mode::Passthrough)));
     }
 
     #[test]
     fn dash_summarizes_piped_stdin() {
         let dash = [Input::Stdin];
         for stdout in [Yes, No] {
-            assert_eq!(Mode::select(&dash, No, stdout), Ok(Mode::Summarize(&dash)));
+            assert!(matches!(
+                Mode::select(&dash, No, stdout),
+                Ok(Mode::Summarize(s)) if s == dash
+            ));
         }
     }
 
     #[test]
     fn no_input_from_a_terminal_is_a_usage_error() {
         for stdout in [Yes, No] {
-            assert_eq!(Mode::select(&[], Yes, stdout), Err(UsageError::NoInput));
+            assert!(matches!(
+                Mode::select(&[], Yes, stdout),
+                Err(UsageError::NoInput)
+            ));
         }
     }
 
     #[test]
     fn dash_with_terminal_stdin_is_a_usage_error() {
         let inputs = [Input::Path(PathBuf::from("a.txt")), Input::Stdin];
-        assert_eq!(
+        assert!(matches!(
             Mode::select(&inputs, Yes, No),
             Err(UsageError::StdinTerminal)
-        );
+        ));
     }
 }

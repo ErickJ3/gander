@@ -4,7 +4,9 @@ mod cli;
 
 use clap::Parser;
 use cli::{Cli, Command, InitArgs};
-use gander_cli::{Config, Error, InitTarget, Input, Status, Style, Terminal, UsageError};
+use gander_cli::{
+    Config, Error, InitTarget, Input, Query, Selection, Status, Style, Terminal, UsageError,
+};
 use std::env;
 use std::io::{self, IsTerminal, Write};
 use std::num::NonZeroUsize;
@@ -45,6 +47,11 @@ fn summarize(cli: Cli) -> Result<Status, Error> {
     if cli.live {
         return Err(UsageError::NotImplemented("--live").into());
     }
+    let selection = if cli.glob.is_empty() {
+        None
+    } else {
+        Some(Selection::new(&cli.glob)?)
+    };
     gander_cli::run(&Config {
         inputs: cli.files.into_iter().map(Input::from).collect(),
         stdin: terminal(&io::stdin()),
@@ -57,6 +64,10 @@ fn summarize(cli: Cli) -> Result<Status, Error> {
         detect: !cli.no_detect,
         output: cli.output,
         style: if cli.json { Style::Json } else { Style::Text },
+        query: Query {
+            selection,
+            top: cli.top,
+        },
     })
 }
 

@@ -4,7 +4,7 @@ use crate::count::Count;
 use crate::detect::{Delimited, Delimiter, Format};
 use crate::report::Budget;
 use crate::summary::Summary;
-use crate::tree::{ChildKind, Hidden, Listing, Totals};
+use crate::tree::{Body, ChildKind, Hidden, Listing, Totals};
 use std::ffi::OsStr;
 
 pub(crate) mod json;
@@ -157,29 +157,42 @@ pub(crate) enum Admitted {
     Cut(String),
 }
 
-/// Renders a directory summary: a header with tree totals, one line per child cut to `width`,
-/// then the hidden entries footer, admitting each line against `budget`.
+/// Renders a directory summary: a header with tree totals, preceded by the `--glob` patterns
+/// in `glob` when given, one line per body entry cut to `width`, then the hidden entries
+/// footer, admitting each line against `budget`.
 ///
 /// The footer is written even when it does not fit, so a cut listing still says what it hid.
-pub(crate) fn directory(listing: &Listing, width: usize, budget: &mut Budget) -> Admitted {
+pub(crate) fn directory(
+    listing: &Listing,
+    glob: Option<&[String]>,
+    width: usize,
+    budget: &mut Budget,
+) -> Admitted {
     let name = clean(listing.name.as_bytes(), usize::MAX);
     let slash = if name.ends_with('/') { "" } else { "/" };
-    let mut out = format!("{name}{slash} · {}\n", totals(listing.totals));
+    let mut out = format!("{name}{slash} · ");
+    if let Some(patterns) = glob {
+        let patterns: Vec<String> = patterns.iter().map(|p| escape(p.as_bytes())).collect();
+        out += &patterns.join(" ");
+        out += " · ";
+    }
+    out += &totals(listing.totals);
+    out.push('\n');
     if !budget.admit(out.len()) {
         return Admitted::Skipped;
     }
-    let names: Vec<String> = listing
-        .children
+    let rows = rows(&listing.body);
+    let pad = rows
         .iter()
-        .map(|c| entry_name(&c.name, matches!(c.kind, ChildKind::Dir(_))))
-        .collect();
-    let pad = names.iter().map(|n| n.chars().count()).max().unwrap_or(0);
+        .map(|(n, _)| n.chars().count())
+        .max()
+        .unwrap_or(0);
     let footer = hidden_footer(listing.hidden, &listing.hidden_names, width);
-    for (i, (child, name)) in listing.children.iter().zip(&names).enumerate() {
-        let mut line = cut(format!("  {name:<pad$}  {}", fields(&child.kind)), width);
+    for (i, (name, fields)) in rows.iter().enumerate() {
+        let mut line = cut(format!("  {name:<pad$}  {fields}"), width);
         line.push('\n');
         if !budget.admit(line.len()) {
-            let more = listing.children.len() - i;
+            let more = rows.len() - i;
             out += &format!("  … +{} more (--max-output)\n", fmt_count(more as u64));
             out += footer.as_deref().unwrap_or_default();
             return Admitted::Cut(out);
@@ -195,6 +208,27 @@ pub(crate) fn directory(listing: &Listing, width: usize, budget: &mut Budget) ->
         Admitted::Complete(out)
     } else {
         Admitted::Cut(out)
+    }
+}
+
+/// Returns the name and fields of each line of `body`.
+fn rows(body: &Body) -> Vec<(String, String)> {
+    match body {
+        Body::Children(children) => children
+            .iter()
+            .map(|c| {
+                let dir = matches!(c.kind, ChildKind::Dir(_));
+                (entry_name(&c.name, dir), fields(&c.kind))
+            })
+            .collect(),
+        Body::Files(files) => files
+            .iter()
+            .map(|c| (entry_name(&c.name, false), fields(&c.kind)))
+            .collect(),
+        Body::Groups(groups) => groups
+            .iter()
+            .map(|g| (entry_name(&g.label(), false), totals(g.totals)))
+            .collect(),
     }
 }
 

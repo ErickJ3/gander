@@ -1,6 +1,7 @@
 //! Unit tests for the JSON renderer: exact shapes, escaping, width cuts, and the budget.
 
 use super::*;
+use crate::query::Fold;
 use crate::summary::scan;
 use crate::tree::{self, Tree};
 use std::num::NonZeroUsize;
@@ -96,7 +97,7 @@ const MIXED: &str = concat!(
 #[test]
 fn mixed_directory_object() {
     assert_eq!(
-        directory(&mixed(), 120, &mut Budget::new(None)),
+        directory(&mixed(), None, 120, &mut Budget::new(None)),
         Admitted::Complete(MIXED.to_owned())
     );
 }
@@ -109,7 +110,8 @@ fn unreadable_child_and_hint_cut() {
         &tree::scan(&b"hello world\n"[..]).unwrap(),
     );
     tree.fail(Path::new("locked"));
-    let Admitted::Complete(line) = directory(&tree.into_sorted(), 5, &mut Budget::new(None)) else {
+    let Admitted::Complete(line) = directory(&tree.into_sorted(), None, 5, &mut Budget::new(None))
+    else {
         unreachable!("an unlimited budget admits everything");
     };
     assert!(line.contains(r#""unreadable":1,"hidden":0,"#), "{line}");
@@ -126,7 +128,7 @@ fn unreadable_child_and_hint_cut() {
 #[test]
 fn exact_fit_is_complete() {
     assert_eq!(
-        directory(&mixed(), 120, &mut budget(MIXED.len())),
+        directory(&mixed(), None, 120, &mut budget(MIXED.len())),
         Admitted::Complete(MIXED.to_owned())
     );
 }
@@ -137,17 +139,19 @@ fn object_without_children_that_does_not_fit_is_skipped() {
         schema: SCHEMA,
         source: "d",
         kind: "directory",
+        glob: None,
         partial: false,
         files: 5,
         lines: 8,
         bytes: 29,
         unreadable: 0,
         hidden: 0,
+        view: None,
         children: Vec::new(),
         more: None,
     });
     assert_eq!(
-        directory(&mixed(), 120, &mut budget(empty.len() - 1)),
+        directory(&mixed(), None, 120, &mut budget(empty.len() - 1)),
         Admitted::Skipped
     );
 }
@@ -155,7 +159,7 @@ fn object_without_children_that_does_not_fit_is_skipped() {
 #[test]
 fn cut_admits_the_line_without_the_more_key() {
     let mut budget = budget(MIXED.len() - 1);
-    let Admitted::Cut(line) = directory(&mixed(), 120, &mut budget) else {
+    let Admitted::Cut(line) = directory(&mixed(), None, 120, &mut budget) else {
         unreachable!("one byte short of the whole object cuts it");
     };
     assert!(line.ends_with("],\"more\":1}\n"), "{line}");
@@ -209,4 +213,69 @@ fn other_formats_have_no_table_keys() {
 fn column_names_are_cut_to_width() {
     let line = file(&detected(b"abcdef,b\n1,2\n"), 4, false);
     assert!(line.contains(r#""columns":["abc…","b"]"#), "{line}");
+}
+
+fn queried(name: &str, top: Option<usize>, files: &[(&str, &[u8])]) -> Listing {
+    let mut tree = Tree::with_fold(name.into(), Fold::new(top.and_then(NonZeroUsize::new)));
+    for (path, content) in files {
+        tree.record(Path::new(path), &tree::scan(*content).unwrap());
+    }
+    tree.into_sorted()
+}
+
+fn unlimited(listing: &Listing, glob: Option<&[String]>) -> String {
+    let Admitted::Complete(line) = directory(listing, glob, 120, &mut Budget::new(None)) else {
+        unreachable!("an unlimited budget admits everything");
+    };
+    line
+}
+
+#[test]
+fn selection_with_file_lines() {
+    let q = queried("q", None, &[("a.ts", b"a\n"), ("lib/b.ts", b"b\nb\n")]);
+    let glob = [
+        "*.ts".to_owned(),
+        "!*.test.ts".to_owned(),
+        "!_tests_".to_owned(),
+    ];
+    assert_eq!(
+        unlimited(&q, Some(&glob)),
+        concat!(
+            r#"{"schema":1,"source":"q","kind":"directory","glob":["*.ts","!*.test.ts","!_tests_"],"#,
+            r#""partial":false,"files":2,"lines":3,"bytes":6,"unreadable":0,"hidden":0,"#,
+            r#""view":"files","children":["#,
+            r#"{"name":"lib/b.ts","kind":"file","lines":2,"bytes":4,"hint":"b"},"#,
+            r#"{"name":"a.ts","kind":"file","lines":1,"bytes":2,"hint":"a"}]}"#,
+            "\n"
+        )
+    );
+}
+
+#[test]
+fn top_without_selection_has_view_but_no_glob() {
+    let q = queried("q", Some(1), &[("a.ts", b"a\n"), ("lib/b.ts", b"b\nb\n")]);
+    let line = unlimited(&q, None);
+    assert!(!line.contains(r#""glob""#), "{line}");
+    assert!(line.contains(r#""hidden":0,"view":"files","children":[{"name":"lib/b.ts""#));
+}
+
+#[test]
+fn group_lines_have_directory_and_direct_objects() {
+    let mut files: Vec<String> = (1..=20).map(|i| format!("src/lib/l{i:02}.ts")).collect();
+    files.push("src/main.ts".to_owned());
+    let files: Vec<(&str, &[u8])> = files.iter().map(|p| (p.as_str(), &b"x\n"[..])).collect();
+    let line = unlimited(&queried("g", None, &files), None);
+    assert!(line.contains(r#""view":"groups""#), "{line}");
+    assert!(
+        line.contains(
+            r#"{"name":"src/lib","kind":"directory","files":20,"lines":20,"bytes":40,"unreadable":0}"#
+        ),
+        "{line}"
+    );
+    assert!(
+        line.contains(
+            r#"{"name":"src/*","kind":"direct","files":1,"lines":1,"bytes":2,"unreadable":0}"#
+        ),
+        "{line}"
+    );
 }

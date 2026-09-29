@@ -91,6 +91,69 @@ and it adds no lines to the totals. Entries that can't be read are left out of
 the totals and marked `unreadable`. `-n` doesn't apply to directories, and
 `--if-empty` prints a directory only when its total size is 0.
 
+#### Finding files
+
+`--glob PATTERN` counts only the files the patterns select, and lists where they
+are. Patterns use `.gitignore` syntax, relative to the directory argument: a
+pattern with no `/` (except a trailing one) matches a name at any depth, one with
+a `/` is anchored to the argument, `**` crosses directories, and a trailing `/`
+matches only directories. `--glob` repeats. A leading `!` excludes, and when
+several patterns match, the last one decides. Quote patterns so the shell leaves
+them alone:
+
+```console
+$ gander web --glob '*.ts' --glob '!*.test.ts' --glob '!__tests__'
+web/ · *.ts !*.test.ts !__tests__ · 4 files · 815 lines · 6.8 KiB
+  src/server.ts     340 lines · 2.9 KiB · import http from 'node:http';
+  src/lib/db.ts     260 lines · 2.2 KiB · export class Db {
+  src/app.ts        120 lines · 995 B · import { start } from './server';
+  src/lib/cache.ts  95 lines · 774 B · export const cache = new Map();
+```
+
+A file is selected when no directory above it is excluded, and either a pattern
+includes it or no pattern matches it and a directory above it is included (or
+only `!` patterns were given). The header shows the patterns, and its totals
+cover the selected files only. Selection comes after the walk rules: a hidden or
+ignored file stays skipped whatever the patterns say. Files the patterns leave
+out are never read, and they are not hidden entries, so the footer doesn't change.
+
+With 20 or fewer files selected, each gets a line named by its path, largest
+first. With more, lines group them by directory: grouping starts from the direct
+subdirectories, and the largest group is split into its own subdirectories as
+long as the result stays within 20 lines. A `D/*` line counts the selected files
+directly in `D`, and `*` those directly in the argument:
+
+```console
+$ gander src --glob '*.rs'
+src/ · *.rs · 30 files · 5,844 lines · 176 KiB
+  *             18 files · 3,298 lines · 101 KiB
+  render/*      2 files · 864 lines · 25 KiB
+  detect/       5 files · 725 lines · 23 KiB
+  render/json/  1 file · 275 lines · 8.3 KiB
+  tree/         1 file · 224 lines · 6.6 KiB
+  query/        1 file · 189 lines · 5.3 KiB
+  passthrough/  1 file · 138 lines · 3.9 KiB
+  init/         1 file · 131 lines · 3.2 KiB
+```
+
+`--top K` lists the K largest files anywhere in the tree instead, by size, with
+or without `--glob`. The header stays the same, so its file count says how many
+files the ranking was taken from:
+
+```console
+$ gander web --top 3
+web/ · 7 files · 1,245 lines · 10 KiB
+  src/server.ts       340 lines · 2.9 KiB · import http from 'node:http';
+  src/lib/db.ts       260 lines · 2.2 KiB · export class Db {
+  src/server.test.ts  210 lines · 1.8 KiB · import { test } from 'vitest';
+```
+
+Both options apply only to directory arguments; files, `-` and passthrough ignore
+them. An empty or invalid pattern, or `--top 0`, exits 2. `--width`,
+`--max-output`, the hidden footer and `--if-empty` (on the selected totals) work
+as for any directory summary. A selected file that can't be read gets no file line; it
+counts in the header's `unreadable` suffix, and in its group.
+
 ### End of a pipeline
 
 When input is piped in and stdout is a terminal, `gander` prints only the summary,
@@ -208,6 +271,8 @@ CLAUDE.md: unchanged
     --no-detect       Skip format detection
     --if-empty        Print a summary only if the input is empty
 -o <FILE>             Write the summary to FILE
+    --glob <PATTERN>  In directories, count only files matching PATTERN; `!` excludes, repeatable
+    --top <K>         In directories, list the K largest files
 -h, --help            Print help
 -V, --version         Print version
 ```
@@ -265,6 +330,17 @@ entries, and one child per direct child, whose `kind` is `directory`, `file`, `b
 ```console
 $ gander --json src
 {"schema":1,"source":"src","kind":"directory","partial":false,"files":3,"lines":120,"bytes":3900,"unreadable":0,"hidden":1,"children":[{"name":"render","kind":"directory","files":1,"lines":60,"bytes":2000,"unreadable":0},{"name":"main.rs","kind":"file","lines":60,"bytes":1800,"hint":"//! Command-line entry point."},{"name":"logo.png","kind":"binary","bytes":100}]}
+```
+
+With `--glob`, a `glob` key holding the patterns follows `kind`, and the totals cover the
+selected files. With `--glob` or `--top`, a `view` key follows `hidden`: `files` or `groups`,
+matching the text body, and `children` holds one object per text line instead of one per
+direct child. A file line has the `file` or `binary` shape, named by its relative path; a group
+line has the `directory` shape, named by its path, or `"kind":"direct"` for a `D/*` or `*` line:
+
+```console
+$ gander --json web --glob '*.ts' --glob '!*.test.ts' --glob '!__tests__' --top 1
+{"schema":1,"source":"web","kind":"directory","glob":["*.ts","!*.test.ts","!__tests__"],"partial":false,"files":4,"lines":815,"bytes":6979,"unreadable":0,"hidden":0,"view":"files","children":[{"name":"src/server.ts","kind":"file","lines":340,"bytes":2971,"hint":"import http from 'node:http';"}]}
 ```
 
 Between pipeline stages the object goes to stderr, or to `-o FILE`, when input ends. It has
@@ -414,7 +490,9 @@ They also teach the agent to read the output whole: never pipe `gander` into
 `head` or `tail`, since its output is already capped and the small files come
 last; rerun with `--max-output 0` when a listing ends in `+N more (--max-output)`,
 and raise `--width` when a line is cut; the `N hidden` footer counts hidden and
-ignored entries, not a cut listing, and naming a hidden entry shows it.
+ignored entries, not a cut listing, and naming a hidden entry shows it. To count
+and locate files by pattern, or find the largest ones, they point the agent to
+`--glob` and `--top` instead of `find` and `wc`.
 
 For agents, prefer the plain text output over `--json`: it's shorter, and models
 read it fine. Keep `--json` for scripts.

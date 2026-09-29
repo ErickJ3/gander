@@ -342,3 +342,94 @@ fn no_detect_object_is_plain_text() {
     }
     assert_eq!(o["first"], serde_json::json!(["date,customer,amount"]));
 }
+
+/// The `q` fixture from the directory-query spec.
+fn q(name: &str) -> PathBuf {
+    dir_with(
+        name,
+        &[
+            ("a.ts", b"a\n"),
+            ("a.test.ts", b"t\n"),
+            ("lib/b.ts", b"b\nb\n"),
+            ("lib/_tests_/c.ts", b"c\n"),
+            ("notes.md", b"# n\n"),
+        ],
+    )
+}
+
+#[test]
+fn selection_with_file_lines() {
+    let d = q("json-query-files");
+    let args = [
+        "--json",
+        arg(&d),
+        "--glob",
+        "*.ts",
+        "--glob",
+        "!*.test.ts",
+        "--glob",
+        "!_tests_",
+    ];
+    let out = gander(&args, b"");
+    assert!(out.status.success());
+    assert_eq!(
+        text(&out.stdout),
+        format!(
+            concat!(
+                r#"{{"schema":1,"source":{},"kind":"directory","glob":["*.ts","!*.test.ts","!_tests_"],"#,
+                r#""partial":false,"files":2,"lines":3,"bytes":6,"unreadable":0,"hidden":0,"#,
+                r#""view":"files","children":["#,
+                r#"{{"name":"lib/b.ts","kind":"file","lines":2,"bytes":4,"hint":"b"}},"#,
+                r#"{{"name":"a.ts","kind":"file","lines":1,"bytes":2,"hint":"a"}}]}}"#,
+                "\n"
+            ),
+            quoted(arg(&d))
+        )
+    );
+}
+
+#[test]
+fn top_without_a_selection() {
+    let d = q("json-query-top");
+    let out = gander(&["--json", "--top", "1", arg(&d)], b"");
+    let object = object(&out.stdout);
+    assert!(object.get("glob").is_none(), "{object}");
+    assert_eq!(object["view"], "files");
+    let children = object["children"].as_array().unwrap();
+    assert_eq!(children.len(), 1);
+    assert_eq!(children[0]["name"], "lib/b.ts");
+}
+
+#[test]
+fn group_lines() {
+    let mut files: Vec<String> = (1..=20)
+        .map(|i| format!("src/features/f{i:02}.ts"))
+        .collect();
+    files.extend((1..=4).map(|i| format!("src/lib/l{i}.ts")));
+    files.push("src/main.ts".to_owned());
+    let all: Vec<(&str, &[u8])> = files.iter().map(|p| (p.as_str(), &b"x\n"[..])).collect();
+    let g = dir_with("json-query-groups", &all);
+    let out = gander(&["--json", arg(&g), "--glob", "*.ts"], b"");
+    let object = object(&out.stdout);
+    assert_eq!(object["view"], "groups");
+    let children = object["children"].as_array().unwrap();
+    let direct: Value = serde_json::from_str(
+        r#"{"name":"src/*","kind":"direct","files":1,"lines":1,"bytes":2,"unreadable":0}"#,
+    )
+    .unwrap();
+    assert!(children.contains(&direct), "{object}");
+    assert!(
+        children
+            .iter()
+            .any(|c| c["name"] == "src/lib" && c["kind"] == "directory"),
+        "{object}"
+    );
+}
+
+#[test]
+fn directory_without_a_query_has_no_query_keys() {
+    let d = q("json-query-none");
+    let object = object(&gander(&["--json", arg(&d)], b"").stdout);
+    assert!(object.get("glob").is_none(), "{object}");
+    assert!(object.get("view").is_none(), "{object}");
+}

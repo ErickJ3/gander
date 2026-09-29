@@ -1,0 +1,281 @@
+//! Query bodies: the largest selected files, and selected files grouped by directory.
+//!
+//! Both folds take files as the walk reads them. Memory is bounded by the number of lines
+//! kept plus the number of directories holding selected files, never by the number of files.
+
+use crate::tree::{Body, Child, ChildKind, Totals};
+use std::cmp::{Ordering, Reverse};
+use std::collections::{BTreeMap, BinaryHeap};
+use std::ffi::OsString;
+use std::num::NonZeroUsize;
+use std::ops::Bound;
+use std::path::{Path, PathBuf};
+
+/// The most file lines shown without `--top`, and the most groups a split may lead to.
+pub(crate) const ROWS: usize = 20;
+
+/// A group line: the selected files below a directory, or directly in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Group {
+    /// Path relative to the argument, `/` separated; empty for the argument itself.
+    pub(crate) path: OsString,
+    /// Whether the group holds only the files directly in `path`.
+    pub(crate) direct: bool,
+    pub(crate) totals: Totals,
+}
+
+impl Group {
+    /// Returns the text label: `PATH/` for a directory, `PATH/*` or `*` for a direct group.
+    pub(crate) fn label(&self) -> OsString {
+        let mut label = self.path.clone();
+        if !label.is_empty() {
+            label.push("/");
+        }
+        if self.direct {
+            label.push("*");
+        }
+        label
+    }
+}
+
+/// Selected files folded into the body of a query.
+#[derive(Debug)]
+pub(crate) struct Fold {
+    largest: Largest,
+    /// Absent with `--top`, which always prints file lines.
+    dirs: Option<Dirs>,
+}
+
+impl Fold {
+    pub(crate) fn new(top: Option<NonZeroUsize>) -> Self {
+        Self {
+            // One more than `ROWS` tells "at most `ROWS`" from "more".
+            largest: Largest::new(top.map_or(ROWS + 1, NonZeroUsize::get)),
+            dirs: top.is_none().then(Dirs::default),
+        }
+    }
+
+    /// Adds the file read at `path`, relative to the argument.
+    pub(crate) fn record(&mut self, path: &Path, kind: ChildKind, delta: Totals) {
+        if let Some(dirs) = &mut self.dirs {
+            dirs.add(path, delta);
+        }
+        self.largest.push(Child {
+            name: slash(path),
+            kind,
+        });
+    }
+
+    /// Adds the entry at `path`, relative to the argument, that could not be read.
+    pub(crate) fn fail(&mut self, path: &Path) {
+        if let Some(dirs) = &mut self.dirs {
+            let delta = Totals {
+                unreadable: 1,
+                ..Totals::default()
+            };
+            dirs.add(path, delta);
+        }
+    }
+
+    /// Returns file lines with `--top` or for at most [`ROWS`] of `files` read, group lines
+    /// otherwise.
+    pub(crate) fn into_body(self, files: u64) -> Body {
+        match self.dirs {
+            Some(dirs) if files > ROWS as u64 => Body::Groups(dirs.groups()),
+            Some(_) | None => Body::Files(self.largest.into_sorted()),
+        }
+    }
+}
+
+/// The largest files seen, at most `cap` of them.
+#[derive(Debug)]
+struct Largest {
+    cap: usize,
+    /// A min-heap, so the file to drop is on top.
+    heap: BinaryHeap<Reverse<Ranked>>,
+}
+
+impl Largest {
+    fn new(cap: usize) -> Self {
+        Self {
+            cap,
+            heap: BinaryHeap::new(),
+        }
+    }
+
+    fn push(&mut self, child: Child) {
+        let ranked = Ranked(child);
+        if self.heap.len() < self.cap {
+            self.heap.push(Reverse(ranked));
+        } else if let Some(mut smallest) = self.heap.peek_mut()
+            && ranked > smallest.0
+        {
+            *smallest = Reverse(ranked);
+        }
+    }
+
+    /// Returns the files by size descending, ties by path in byte order.
+    fn into_sorted(self) -> Vec<Child> {
+        self.heap
+            .into_sorted_vec()
+            .into_iter()
+            .map(|Reverse(Ranked(child))| child)
+            .collect()
+    }
+}
+
+/// A file ordered so that greater means listed first: more bytes, then a smaller path.
+#[derive(Debug)]
+struct Ranked(Child);
+
+impl Ord for Ranked {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let (a, b) = (&self.0, &other.0);
+        a.kind
+            .bytes()
+            .cmp(&b.kind.bytes())
+            .then_with(|| b.name.as_encoded_bytes().cmp(a.name.as_encoded_bytes()))
+    }
+}
+
+impl PartialOrd for Ranked {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for Ranked {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for Ranked {}
+
+/// Totals for every directory holding a selected or unreadable entry.
+#[derive(Debug, Default)]
+struct Dirs {
+    nodes: BTreeMap<PathBuf, Node>,
+    /// Entries directly in the argument.
+    root: Totals,
+}
+
+#[derive(Debug, Default)]
+struct Node {
+    /// Everything below the directory.
+    tree: Totals,
+    /// Only what sits directly in it.
+    direct: Totals,
+    /// Whether a subdirectory holds a selected or unreadable entry.
+    has_subdirs: bool,
+}
+
+/// A group while splitting, borrowing its directory's node.
+#[derive(Debug, Clone, Copy)]
+enum Part<'a> {
+    Dir(&'a Path, &'a Node),
+    Direct(&'a Path, Totals),
+}
+
+impl Part<'_> {
+    fn into_group(self) -> Group {
+        let (path, direct, totals) = match self {
+            Self::Dir(path, node) => (path, false, node.tree),
+            Self::Direct(path, totals) => (path, true, totals),
+        };
+        Group {
+            path: slash(path),
+            direct,
+            totals,
+        }
+    }
+}
+
+impl Dirs {
+    /// Adds `delta` for the entry at `path` to its directory and every one above it.
+    fn add(&mut self, path: &Path, delta: Totals) {
+        let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) else {
+            if !path.as_os_str().is_empty() {
+                self.root += delta;
+            }
+            return;
+        };
+        let mut below = false;
+        for dir in parent.ancestors().take_while(|d| !d.as_os_str().is_empty()) {
+            let node = match self.nodes.get_mut(dir) {
+                Some(node) => node,
+                None => self.nodes.entry(dir.to_path_buf()).or_default(),
+            };
+            node.tree += delta;
+            if below {
+                node.has_subdirs = true;
+            } else {
+                node.direct += delta;
+            }
+            below = true;
+        }
+    }
+
+    /// Returns the groups: the argument's subdirectories and direct files, with the largest
+    /// directory split into its own while the result stays within [`ROWS`] groups.
+    fn groups(&self) -> Vec<Group> {
+        let mut parts = self.split(Path::new(""), self.root);
+        loop {
+            let largest = parts
+                .iter()
+                .enumerate()
+                .filter_map(|(i, part)| match *part {
+                    Part::Dir(path, node) if node.has_subdirs => Some((i, path, node)),
+                    Part::Dir(..) | Part::Direct(..) => None,
+                })
+                .max_by(|(_, a, x), (_, b, y)| {
+                    x.tree
+                        .bytes
+                        .cmp(&y.tree.bytes)
+                        .then_with(|| b.as_os_str().cmp(a.as_os_str()))
+                });
+            let Some((i, path, node)) = largest else {
+                break;
+            };
+            let replacement = self.split(path, node.direct);
+            if parts.len() - 1 + replacement.len() > ROWS {
+                break;
+            }
+            parts.swap_remove(i);
+            parts.extend(replacement);
+        }
+        let mut groups: Vec<Group> = parts.into_iter().map(Part::into_group).collect();
+        groups.sort_by_cached_key(|g| (Reverse(g.totals.bytes), g.label()));
+        groups
+    }
+
+    /// Returns the parts replacing `dir`: one per subdirectory, plus its direct entries.
+    fn split<'a>(&'a self, dir: &'a Path, direct: Totals) -> Vec<Part<'a>> {
+        let mut parts: Vec<Part<'a>> = self
+            .nodes
+            .range::<Path, _>((Bound::Excluded(dir), Bound::Unbounded))
+            .take_while(|(path, _)| path.starts_with(dir))
+            .filter(|(path, _)| path.parent() == Some(dir))
+            .map(|(path, node)| Part::Dir(path, node))
+            .collect();
+        if direct != Totals::default() {
+            parts.push(Part::Direct(dir, direct));
+        }
+        parts
+    }
+}
+
+/// Returns `path` with its components joined by `/`.
+fn slash(path: &Path) -> OsString {
+    let mut out = OsString::new();
+    for (i, part) in path.iter().enumerate() {
+        if i > 0 {
+            out.push("/");
+        }
+        out.push(part);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests;

@@ -38,6 +38,18 @@ pub(crate) fn passthrough(label: &str, count: Count) -> String {
     )
 }
 
+/// Renders the summary line for a passthrough cut short by a closed stdout,
+/// `[label] ≥ N lines · partial: downstream closed early`, where N is a lower bound.
+pub(crate) fn partial(label: &str, count: Count) -> String {
+    let lines = count.lines();
+    format!(
+        "[{}] ≥ {} {} · partial: downstream closed early\n",
+        clean(label.as_bytes(), usize::MAX),
+        fmt_count(lines),
+        line_noun(lines)
+    )
+}
+
 /// Renders the notice written in place of summaries that exceed `--max-output`.
 pub(crate) fn skipped(inputs: usize) -> String {
     let noun = if inputs == 1 { "input" } else { "inputs" };
@@ -133,6 +145,30 @@ mod tests {
         assert_eq!(
             passthrough("\u{1b}[31mx", Count::of(b"a")),
             "[\\u{1b}[31mx] 1 line · 1 B\n"
+        );
+    }
+
+    #[test]
+    fn partial_line() {
+        assert_eq!(
+            partial("stdin", Count::of(b"a\nb\n")),
+            "[stdin] ≥ 2 lines · partial: downstream closed early\n"
+        );
+        assert_eq!(
+            partial("stdin", Count::of(b"y\n")),
+            "[stdin] ≥ 1 line · partial: downstream closed early\n"
+        );
+        assert_eq!(
+            partial("stdin", Count::of(b"")),
+            "[stdin] ≥ 0 lines · partial: downstream closed early\n"
+        );
+        assert_eq!(
+            partial("gen", Count::of(&b"y\n".repeat(32_768))),
+            "[gen] ≥ 32,768 lines · partial: downstream closed early\n"
+        );
+        assert_eq!(
+            partial("\u{1b}[31mx", Count::of(b"a")),
+            "[\\u{1b}[31mx] ≥ 1 line · partial: downstream closed early\n"
         );
     }
 

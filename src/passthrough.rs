@@ -30,12 +30,27 @@ pub(crate) enum CopyError {
 /// Copies stdin to stdout, then writes the summary line to stderr or `-o FILE`.
 ///
 /// The `-o` file is created before anything is copied, so a bad path copies nothing.
-/// A closed stdout ends the run with no summary.
+/// A closed stdout stops the copy and writes a partial summary instead. A closed summary
+/// pipe drops the summary and ends the run as [`Status::DownstreamClosed`], since it is
+/// often the same pipe as stdout (`2>&1`).
 pub(crate) fn run(config: &Config) -> Result<Status, Error> {
     let mut out = report::destination(config.output.as_deref(), io::stderr().lock())?;
-    let count = match copy(io::stdin().lock(), io::stdout().lock()) {
-        Ok(Copied::Complete(count)) => count,
-        Ok(Copied::DownstreamClosed(_)) => return Ok(Status::DownstreamClosed),
+    let label = config.label.as_deref().unwrap_or("stdin");
+    let (status, mut text) = match copy(io::stdin().lock(), io::stdout().lock()) {
+        Ok(Copied::Complete(count)) => {
+            if config.if_empty && count.bytes() > 0 {
+                return Ok(Status::Complete);
+            }
+            (Status::Complete, render::passthrough(label, count))
+        }
+        // `copy` writes only after reading bytes, so the input was not empty even when
+        // `count` is zero.
+        Ok(Copied::DownstreamClosed(_)) if config.if_empty => {
+            return Ok(Status::DownstreamClosed);
+        }
+        Ok(Copied::DownstreamClosed(count)) => {
+            (Status::DownstreamClosed, render::partial(label, count))
+        }
         Err(CopyError::Read(source)) => {
             return Err(Error::Read {
                 input: Input::Stdin,
@@ -44,18 +59,14 @@ pub(crate) fn run(config: &Config) -> Result<Status, Error> {
         }
         Err(CopyError::Write(e)) => return Err(Error::WriteStdout(e)),
     };
-    if config.if_empty && count.bytes() > 0 {
-        return Ok(Status::Complete);
-    }
-    let label = config.label.as_deref().unwrap_or("stdin");
-    let mut text = render::passthrough(label, count);
     if !Budget::new(config.max_output).admit(text.len()) {
         text = render::skipped(1);
     }
-    out.write_all(text.as_bytes())
-        .and_then(|()| out.flush())
-        .map_err(Error::WriteSummary)?;
-    Ok(Status::Complete)
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Ok(()) => Ok(status),
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(Status::DownstreamClosed),
+        Err(e) => Err(Error::WriteSummary(e)),
+    }
 }
 
 /// Copies `reader` to `writer` byte for byte, counting what was written.

@@ -181,20 +181,95 @@ mod unix {
         assert!(text(&out.stderr).starts_with("gander: failed to write summary: "));
     }
 
-    #[test]
-    fn closed_downstream_exits_0_without_hanging() {
-        // `yes` itself dies of SIGPIPE, so only gander's own status is checked.
+    /// Runs `yes | gander ARGS | head -1` in bash under `set -o pipefail`. `ARGS` is shell
+    /// text and may name `arg` as `$1`. Returns stdout, stderr, and gander's exit status.
+    ///
+    /// `yes` itself dies of SIGPIPE, so gander's status comes from `PIPESTATUS[1]`, not the
+    /// pipeline's.
+    fn yes_to_head(args: &str, arg: &str) -> (String, String, String) {
+        let script = format!(
+            r#"set -o pipefail; yes | "$0" {args} | head -1; echo "gander=${{PIPESTATUS[1]}}""#
+        );
         let mut command = Command::new("bash");
-        command.args([
-            "-c",
-            r#"set -o pipefail; yes | "$0" | head -1; echo "gander=${PIPESTATUS[1]}""#,
-            BIN,
-        ]);
+        command.args(["-c", &script, BIN, arg]);
         let out = wait_with_timeout(command);
-        assert_eq!(text(&out.stdout), "y\ngander=0\n");
-        // FIXME(partial-summary): the README promises a `≥ N lines · partial` summary here;
-        // the next TASKS.md item adds it.
-        assert!(out.stderr.is_empty());
+        let (stdout, status) = text(&out.stdout).rsplit_once("gander=").unwrap();
+        (
+            stdout.to_owned(),
+            text(&out.stderr).to_owned(),
+            status.trim_end().to_owned(),
+        )
+    }
+
+    /// Asserts `summary` is one partial line for `label` with a grouped count. The count is
+    /// not checked exactly: how many chunks reach the pipe before `head` exits varies.
+    fn assert_partial(summary: &str, label: &str) {
+        let prefix = format!("[{label}] ≥ ");
+        assert!(summary.starts_with(&prefix), "{summary:?}");
+        let rest = summary.strip_prefix(&prefix).unwrap();
+        let (n, rest) = rest.split_once(' ').unwrap();
+        assert!(
+            matches!(
+                rest,
+                "lines · partial: downstream closed early\n"
+                    | "line · partial: downstream closed early\n"
+            ),
+            "{summary:?}"
+        );
+        let groups: Vec<&str> = n.split(',').collect();
+        assert!(
+            groups.iter().all(|g| g.bytes().all(|b| b.is_ascii_digit()))
+                && (1..=3).contains(&groups[0].len())
+                && groups[1..].iter().all(|g| g.len() == 3),
+            "{summary:?}"
+        );
+    }
+
+    #[test]
+    fn closed_downstream_writes_partial_summary_and_exits_0() {
+        let (stdout, stderr, gander) = yes_to_head("", "");
+        assert_eq!(stdout, "y\n");
+        assert_eq!(gander, "0");
+        assert_partial(&stderr, "stdin");
+    }
+
+    #[test]
+    fn partial_summary_uses_custom_label() {
+        let (_, stderr, gander) = yes_to_head("-L gen", "");
+        assert_eq!(gander, "0");
+        assert_partial(&stderr, "gen");
+    }
+
+    #[test]
+    fn partial_summary_goes_to_output_file() {
+        let path = scratch("partial-summary.txt");
+        let (_, stderr, gander) = yes_to_head(r#"-o "$1""#, path.to_str().unwrap());
+        assert_eq!(gander, "0");
+        assert!(stderr.is_empty(), "{stderr:?}");
+        assert_partial(&fs::read_to_string(&path).unwrap(), "stdin");
+    }
+
+    #[test]
+    fn if_empty_suppresses_partial_summary() {
+        let (stdout, stderr, gander) = yes_to_head("--if-empty", "");
+        assert_eq!(stdout, "y\n");
+        assert_eq!(gander, "0");
+        assert!(stderr.is_empty(), "{stderr:?}");
+    }
+
+    #[test]
+    fn max_output_replaces_partial_summary_with_notice() {
+        let (_, stderr, gander) = yes_to_head("--max-output 5", "");
+        assert_eq!(gander, "0");
+        assert_eq!(stderr, "… skipped 1 input (--max-output)\n");
+    }
+
+    #[test]
+    fn closed_summary_pipe_is_not_an_error() {
+        let (stdout, stderr, gander) = yes_to_head("2>&1", "");
+        assert_eq!(stdout, "y\n");
+        assert_eq!(gander, "0");
+        assert!(stderr.is_empty(), "{stderr:?}");
     }
 
     #[test]

@@ -24,6 +24,17 @@ impl Selection {
     ///
     /// Returns [`GlobError::Empty`] for an empty pattern and [`GlobError::Invalid`] for one
     /// that is not a valid glob.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use gander_tree::{GlobError, Selection};
+    ///
+    /// let selection = Selection::new(&["*.rs".to_owned(), "!tests".to_owned()])?;
+    /// assert_eq!(selection.patterns(), ["*.rs", "!tests"]);
+    /// assert!(matches!(Selection::new(&[String::new()]), Err(GlobError::Empty)));
+    /// # Ok::<(), GlobError>(())
+    /// ```
     pub fn new(patterns: &[String]) -> Result<Self, GlobError> {
         // An empty root strips nothing, so paths relative to the argument anchor there.
         let mut builder = GitignoreBuilder::new("");

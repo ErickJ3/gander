@@ -22,6 +22,19 @@ const END: &[u8] = b"<!-- gander:end -->";
 /// Returns [`InitError::Read`] when the file exists but cannot be read,
 /// [`InitError::Malformed`] when its markers are malformed, and [`InitError::Write`] when it
 /// cannot be written. The file is unchanged in each case.
+///
+/// # Examples
+///
+/// ```
+/// use gander_init::{Edit, update};
+///
+/// let path = std::env::temp_dir().join(format!("gander-init-{}.md", std::process::id()));
+/// let _ = std::fs::remove_file(&path);
+/// assert!(matches!(update(&path)?, Edit::Create(_)));
+/// assert_eq!(update(&path)?, Edit::Unchanged);
+/// std::fs::remove_file(&path)?;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn update(path: &Path) -> Result<Edit, InitError> {
     let existing = match fs::read(path) {
         Ok(bytes) => Some(bytes),

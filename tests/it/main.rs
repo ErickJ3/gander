@@ -1,0 +1,9 @@
+//! Integration tests that drive the real `gander` binary.
+#![expect(
+    clippy::unwrap_used,
+    reason = "test setup helpers panic on failure, which fails the calling test"
+)]
+
+mod helpers;
+mod passthrough;
+mod summarize;

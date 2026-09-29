@@ -1,15 +1,19 @@
-mod summary;
-
-use std::fs::File;
-use std::io::{self, BufWriter, IsTerminal, Write};
-use std::path::PathBuf;
-use std::process::ExitCode;
+//! Command-line entry point for `gander`.
 
 use clap::Parser;
+use gander_cli::{Config, Error, Input, Status, Terminal, UsageError};
+use std::io::{self, IsTerminal, Write};
+use std::num::NonZeroUsize;
+use std::path::PathBuf;
+use std::process::ExitCode;
 
 /// Summarize a file or stream at a glance.
 #[derive(Parser)]
 #[command(version, about)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent command-line flags, not a state machine"
+)]
 struct Cli {
     /// Files to summarize; `-` reads stdin
     files: Vec<PathBuf>,
@@ -55,94 +59,43 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     // No detection yet, so --no-detect has nothing to skip.
     _ = cli.no_detect;
-    if cli.json {
-        return usage("--json is not implemented yet");
-    }
-    if cli.live {
-        return usage("--live is not implemented yet");
-    }
-
-    let stdin_is_tty = io::stdin().is_terminal();
-    let inputs = if !cli.files.is_empty() {
-        cli.files.clone()
-    } else if stdin_is_tty {
-        return usage("no input (pass a FILE or pipe data in)");
-    } else if !io::stdout().is_terminal() {
-        return usage("passthrough mode is not implemented yet");
+    let result = if cli.json {
+        Err(UsageError::NotImplemented("--json").into())
+    } else if cli.live {
+        Err(UsageError::NotImplemented("--live").into())
     } else {
-        vec![PathBuf::from("-")]
+        gander_cli::run(&Config {
+            inputs: cli.files.into_iter().map(Input::from).collect(),
+            stdin: terminal(&io::stdin()),
+            stdout: terminal(&io::stdout()),
+            label: cli.label,
+            samples: cli.n,
+            width: cli.width,
+            max_output: NonZeroUsize::new(cli.max_output),
+            if_empty: cli.if_empty,
+            output: cli.output,
+        })
     };
-    if stdin_is_tty && inputs.iter().any(|p| p.as_os_str() == "-") {
-        return usage("stdin is a terminal; pipe data in instead");
-    }
-
-    let mut out: Box<dyn Write> = match &cli.output {
-        Some(path) => match File::create(path) {
-            Ok(f) => Box::new(BufWriter::new(f)),
-            Err(e) => {
-                eprintln!("gander: {}: {e}", path.display());
-                return ExitCode::FAILURE;
+    match result {
+        Ok(Status::Complete | Status::DownstreamClosed) => ExitCode::SUCCESS,
+        Ok(Status::InputsFailed) => ExitCode::FAILURE,
+        Err(error) => {
+            _ = writeln!(io::stderr(), "gander: {}", error.chain());
+            match error {
+                Error::Usage(_) => ExitCode::from(2),
+                Error::CreateOutput { .. }
+                | Error::Read { .. }
+                | Error::WriteStdout(_)
+                | Error::WriteSummary(_) => ExitCode::FAILURE,
             }
-        },
-        None => Box::new(io::stdout().lock()),
-    };
-
-    let mut failed = false;
-    let mut written = 0;
-    for (i, path) in inputs.iter().enumerate() {
-        let scanned = if path.as_os_str() == "-" {
-            let source = cli.label.clone().unwrap_or_else(|| "stdin".into());
-            summary::scan(source, io::stdin().lock(), cli.n)
-        } else {
-            File::open(path).and_then(|f| summary::scan(path.display().to_string(), f, cli.n))
-        };
-        let s = match scanned {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("gander: {}: {e}", path.display());
-                failed = true;
-                continue;
-            }
-        };
-        if cli.if_empty && s.bytes > 0 {
-            continue;
         }
-        let text = summary::render(&s, cli.width);
-        if cli.max_output > 0 && written + text.len() > cli.max_output {
-            let skipped = inputs.len() - i;
-            let noun = if skipped == 1 { "input" } else { "inputs" };
-            let notice = format!("… skipped {skipped} {noun} (--max-output)\n");
-            if let Err(e) = out.write_all(notice.as_bytes()) {
-                return write_failed(e);
-            }
-            break;
-        }
-        written += text.len();
-        if let Err(e) = out.write_all(text.as_bytes()) {
-            return write_failed(e);
-        }
-    }
-    if let Err(e) = out.flush() {
-        return write_failed(e);
-    }
-
-    if failed {
-        ExitCode::FAILURE
-    } else {
-        ExitCode::SUCCESS
     }
 }
 
-fn usage(msg: &str) -> ExitCode {
-    eprintln!("gander: {msg}");
-    ExitCode::from(2)
-}
-
-/// A closed stdout means downstream stopped reading, which is not an error.
-fn write_failed(e: io::Error) -> ExitCode {
-    if e.kind() == io::ErrorKind::BrokenPipe {
-        return ExitCode::SUCCESS;
+fn terminal(stream: &impl IsTerminal) -> Terminal {
+    if stream.is_terminal() {
+        Terminal::Yes
+    } else {
+        Terminal::No
     }
-    eprintln!("gander: {e}");
-    ExitCode::FAILURE
 }

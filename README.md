@@ -153,8 +153,8 @@ remove or rename them.
 ## Exit status
 
 With file arguments, `gander` exits 1 if any file can't be read (the others are
-still summarized). Reading stdin, it exits 0 unless reading the input or writing
-the summary fails. A closed stdout isn't an error, so `gander` never changes a
+still summarized). Reading stdin, it exits 0 unless reading the input, passing it
+through to stdout, or writing the summary fails. A closed stdout isn't an error, so `gander` never changes a
 pipeline's exit status, including under `set -o pipefail`.
 
 ## Format detection

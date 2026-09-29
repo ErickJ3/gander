@@ -3,11 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::helpers::{dir_with, gander, scratch, scratch_dir, text};
-
-fn arg(path: &Path) -> &str {
-    path.to_str().unwrap()
-}
+use crate::helpers::{arg, dir_with, gander, scratch, scratch_dir, text};
 
 /// The `q` fixture from the directory-query spec.
 fn q(name: &str) -> PathBuf {

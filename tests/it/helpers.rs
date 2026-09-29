@@ -143,3 +143,7 @@ pub(crate) fn binary_fixture() -> Vec<u8> {
 pub(crate) fn text(bytes: &[u8]) -> &str {
     std::str::from_utf8(bytes).unwrap()
 }
+
+pub(crate) fn arg(path: &Path) -> &str {
+    path.to_str().unwrap()
+}

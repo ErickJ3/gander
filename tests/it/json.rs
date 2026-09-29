@@ -5,16 +5,12 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::helpers::{dir_with, gander, scratch, scratch_dir, text};
+use crate::helpers::{arg, dir_with, gander, scratch, scratch_dir, text};
 
 fn file_with(name: &str, content: &[u8]) -> PathBuf {
     let path = scratch(name);
     fs::write(&path, content).unwrap();
     path
-}
-
-fn arg(path: &Path) -> &str {
-    path.to_str().unwrap()
 }
 
 /// Returns `s` as a JSON string literal.

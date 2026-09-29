@@ -3,11 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::helpers::{BIN, command, dir_with, gander, scratch, scratch_dir, text};
-
-fn arg(path: &Path) -> &str {
-    path.to_str().unwrap()
-}
+use crate::helpers::{BIN, arg, command, dir_with, gander, scratch, scratch_dir, text};
 
 /// Creates a fresh directory `name` holding `n` one-line files.
 fn big(name: &str, n: usize) -> PathBuf {

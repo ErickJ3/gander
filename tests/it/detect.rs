@@ -1,9 +1,9 @@
 //! Format detection: header labels, the CSV `columns:` line, binary summaries, `--no-detect`.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use crate::helpers::{dir_with, gander, scratch, text};
+use crate::helpers::{arg, dir_with, gander, scratch, text};
 
 const S_CSV: &[u8] = b"date,customer,amount\n2026-01-02,Acme,12.50\n2026-01-03,Beta,3.10\n";
 
@@ -11,10 +11,6 @@ fn file_with(name: &str, content: &[u8]) -> PathBuf {
     let path = scratch(name);
     fs::write(&path, content).unwrap();
     path
-}
-
-fn arg(path: &Path) -> &str {
-    path.to_str().unwrap()
 }
 
 fn fixture(name: &str) -> String {

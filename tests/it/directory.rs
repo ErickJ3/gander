@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::helpers::{dir_with, gander, scratch, scratch_dir, text};
+use crate::helpers::{BIN, command, dir_with, gander, scratch, scratch_dir, text};
 
 fn arg(path: &Path) -> &str {
     path.to_str().unwrap()
@@ -118,9 +118,63 @@ fn gitignored_and_hidden_entries_are_skipped() {
     assert_eq!(
         text(&out.stdout),
         format!(
-            "{}/ · 1 file · 1 line · 2 B\n  src/  1 file · 1 line · 2 B\n",
+            "{}/ · 1 file · 1 line · 2 B\n  src/  1 file · 1 line · 2 B\n  … 5 ignored entries hidden\n",
             arg(&r)
         )
+    );
+}
+
+#[test]
+fn globally_ignored_file_prints_the_footer() {
+    let g = dir_with(
+        "dir-global-excludes",
+        &[("a.txt", b"a\n"), ("TASKS.md", b"t\n")],
+    );
+    fs::create_dir(g.join(".git")).unwrap();
+    let excludes = scratch("dir-global-excludes.ignore");
+    fs::write(&excludes, b"TASKS.md\n").unwrap();
+    let config = scratch("dir-global-excludes.gitconfig");
+    fs::write(
+        &config,
+        format!("[core]\n\texcludesFile = {}\n", arg(&excludes)),
+    )
+    .unwrap();
+    let out = command(BIN)
+        .env("GIT_CONFIG_GLOBAL", &config)
+        .arg(arg(&g))
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(
+        text(&out.stdout),
+        format!(
+            "{}/ · 1 file · 1 line · 2 B\n  a.txt  1 line · 2 B · a\n  … 2 ignored entries hidden\n",
+            arg(&g)
+        )
+    );
+}
+
+#[test]
+fn nothing_skipped_prints_no_footer() {
+    let d = mixed("dir-no-footer");
+    let out = gander(&[arg(&d)], b"");
+    assert!(out.status.success());
+    assert!(
+        !text(&out.stdout).contains("hidden"),
+        "{}",
+        text(&out.stdout)
+    );
+}
+
+#[test]
+fn one_hidden_entry() {
+    let h = dir_with("dir-one-hidden", &[("a.txt", b"a\n"), (".env", b"e\n")]);
+    let out = gander(&[arg(&h)], b"");
+    assert!(out.status.success());
+    assert!(
+        text(&out.stdout).ends_with("\n  … 1 ignored entry hidden\n"),
+        "{}",
+        text(&out.stdout)
     );
 }
 
@@ -210,6 +264,40 @@ fn later_inputs_are_skipped_after_a_cut() {
     assert!(
         stdout.ends_with(" more (--max-output)\n… skipped 1 input (--max-output)\n"),
         "{stdout:?}"
+    );
+}
+
+#[test]
+fn footer_follows_the_more_line() {
+    let d = big("dir-budget-footer", 1000);
+    fs::write(d.join(".env"), b"e\n").unwrap();
+    let out = gander(&["--max-output", "2000", arg(&d)], b"");
+    assert!(out.status.success());
+    let stdout = text(&out.stdout);
+    let (children, more) = cut_counts(stdout, &d);
+    assert_eq!(children + more, 1000);
+    assert!(
+        stdout.ends_with(" more (--max-output)\n  … 1 ignored entry hidden\n"),
+        "{stdout:?}"
+    );
+}
+
+#[test]
+fn footer_that_overflows_the_budget_is_still_written() {
+    let h = dir_with(
+        "dir-footer-overflow",
+        &[("a.txt", b"a\n"), (".env", b"e\n")],
+    );
+    let b = scratch("dir-footer-overflow.txt");
+    fs::write(&b, b"b\n").unwrap();
+    let header = format!("{}/ · 1 file · 1 line · 2 B\n", arg(&h));
+    let child = "  a.txt  1 line · 2 B · a\n";
+    let max = (header.len() + child.len()).to_string();
+    let out = gander(&["--max-output", &max, arg(&h), arg(&b)], b"");
+    assert!(out.status.success());
+    assert_eq!(
+        text(&out.stdout),
+        format!("{header}{child}  … 1 ignored entry hidden\n… skipped 1 input (--max-output)\n")
     );
 }
 

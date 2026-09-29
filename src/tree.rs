@@ -101,6 +101,7 @@ pub(crate) struct Tree {
     name: String,
     totals: Totals,
     children: BTreeMap<OsString, ChildKind>,
+    hidden: u64,
 }
 
 /// A walked directory with its children in display order.
@@ -109,6 +110,8 @@ pub(crate) struct Listing {
     pub(crate) name: String,
     pub(crate) totals: Totals,
     pub(crate) children: Vec<Child>,
+    /// Entries anywhere in the tree the walk skipped as hidden or ignored.
+    pub(crate) hidden: u64,
 }
 
 impl Tree {
@@ -117,7 +120,13 @@ impl Tree {
             name,
             totals: Totals::default(),
             children: BTreeMap::new(),
+            hidden: 0,
         }
+    }
+
+    /// Records `n` entries the walk skipped as hidden or ignored.
+    pub(crate) fn hide(&mut self, n: u64) {
+        self.hidden += n;
     }
 
     /// Adds the file at `path`, relative to the root, to the root and its direct child.
@@ -204,6 +213,7 @@ impl Tree {
             name: self.name,
             totals: self.totals,
             children,
+            hidden: self.hidden,
         }
     }
 }

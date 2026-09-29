@@ -66,6 +66,12 @@ repository, so build output like `target/` stays out of the totals. Symlinks,
 FIFOs and devices inside the tree are neither followed nor counted. A directory
 you name is always walked, even when it is ignored, hidden or a symlink.
 
+When the walk skipped any hidden or ignored entry anywhere in the tree, the
+summary ends with `… N ignored entries hidden`, cut to `--width` like a child
+line. Ignored means matched by `.ignore`, `.gitignore`, `.git/info/exclude` or
+the global git excludes file. A skipped directory counts as one entry, and
+nothing below it is counted. Symlinks, FIFOs and devices are not counted.
+
 A file with a NUL byte in its first 8 KiB is binary: its line shows only its size,
 and it adds no lines to the totals. Entries that can't be read are left out of
 the totals and marked `unreadable`. `-n` doesn't apply to directories, and
@@ -210,7 +216,8 @@ Output stays bounded whatever the input. Sample lines, column lists and director
 child lines are cut to `--width` (`… +380 more`), binary input never prints raw
 bytes, and once summaries reach `--max-output` bytes `gander` stops and reports
 how many inputs it skipped. A directory summary cut short by the limit ends with
-`… +N more (--max-output)`.
+`… +N more (--max-output)`. The `… N ignored entries hidden` line follows it and
+is always written, even when it goes over the limit, which then stops the run.
 `gander` uses colors and in-place updates only on a terminal. Set `NO_COLOR` to
 turn colors off.
 

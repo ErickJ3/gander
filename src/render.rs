@@ -65,12 +65,14 @@ pub(crate) enum Admitted {
     Skipped,
     /// Every line fit.
     Complete(String),
-    /// Children stopped at the budget; the text ends with the `… +N more` line.
+    /// The budget ran out inside this summary, so no later summary may be written.
     Cut(String),
 }
 
-/// Renders a directory summary: a header with tree totals, then one line per child cut to
-/// `width`, admitting each line against `budget`.
+/// Renders a directory summary: a header with tree totals, one line per child cut to `width`,
+/// then the hidden entries footer, admitting each line against `budget`.
+///
+/// The footer is written even when it does not fit, so a cut listing still says what it hid.
 pub(crate) fn directory(listing: &Listing, width: usize, budget: &mut Budget) -> Admitted {
     let name = clean(listing.name.as_bytes(), usize::MAX);
     let slash = if name.ends_with('/') { "" } else { "/" };
@@ -90,17 +92,39 @@ pub(crate) fn directory(listing: &Listing, width: usize, budget: &mut Budget) ->
         })
         .collect();
     let pad = names.iter().map(|n| n.chars().count()).max().unwrap_or(0);
+    let footer = hidden_footer(listing.hidden, width);
     for (i, (child, name)) in listing.children.iter().zip(&names).enumerate() {
         let mut line = cut(format!("  {name:<pad$}  {}", fields(&child.kind)), width);
         line.push('\n');
         if !budget.admit(line.len()) {
             let more = listing.children.len() - i;
             out += &format!("  … +{} more (--max-output)\n", fmt_count(more as u64));
+            out += footer.as_deref().unwrap_or_default();
             return Admitted::Cut(out);
         }
         out += &line;
     }
-    Admitted::Complete(out)
+    let Some(footer) = footer else {
+        return Admitted::Complete(out);
+    };
+    let fits = budget.admit(footer.len());
+    out += &footer;
+    if fits {
+        Admitted::Complete(out)
+    } else {
+        Admitted::Cut(out)
+    }
+}
+
+/// Returns the footer line counting `n` hidden entries, or `None` when there are none.
+fn hidden_footer(n: u64, width: usize) -> Option<String> {
+    if n == 0 {
+        return None;
+    }
+    let noun = if n == 1 { "entry" } else { "entries" };
+    let mut line = cut(format!("  … {} ignored {noun} hidden", fmt_count(n)), width);
+    line.push('\n');
+    Some(line)
 }
 
 fn totals(t: Totals) -> String {

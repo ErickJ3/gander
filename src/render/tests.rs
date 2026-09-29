@@ -138,6 +138,73 @@ fn children_cut_with_more_notice() {
     assert!(!budget.admit(1));
 }
 
+fn hiding(hidden: u64) -> Listing {
+    let mut g = listing("g", &[("a.txt", b"a\n")]);
+    g.hidden = hidden;
+    g
+}
+
+#[test]
+fn footer_after_children() {
+    assert_eq!(
+        unlimited(&hiding(2), 120),
+        "g/ · 1 file · 1 line · 2 B\n\
+         \x20 a.txt  1 line · 2 B · a\n\
+         \x20 … 2 ignored entries hidden\n"
+    );
+}
+
+#[test]
+fn singular_footer() {
+    assert!(unlimited(&hiding(1), 120).ends_with("\n  … 1 ignored entry hidden\n"));
+}
+
+#[test]
+fn grouped_footer_count() {
+    assert!(unlimited(&hiding(1234), 120).ends_with("\n  … 1,234 ignored entries hidden\n"));
+}
+
+#[test]
+fn no_footer_when_nothing_hidden() {
+    assert_eq!(
+        unlimited(&hiding(0), 120),
+        "g/ · 1 file · 1 line · 2 B\n  a.txt  1 line · 2 B · a\n"
+    );
+}
+
+#[test]
+fn footer_cut_to_width() {
+    let text = unlimited(&hiding(2), 12);
+    assert_eq!(text.lines().last(), Some("  … 2 ignor…"));
+}
+
+#[test]
+fn footer_follows_the_more_line() {
+    let mut d = listing("d", &[("f0", b"x"), ("f1", b"x"), ("f2", b"x")]);
+    d.hidden = 1;
+    let header = "d/ · 3 files · 3 lines · 3 B\n";
+    let child = "  f0  1 line · 1 B · x\n";
+    let mut budget = Budget::new(NonZeroUsize::new(header.len() + child.len()));
+    assert_eq!(
+        directory(&d, 120, &mut budget),
+        Admitted::Cut(format!(
+            "{header}{child}  … +2 more (--max-output)\n  … 1 ignored entry hidden\n"
+        ))
+    );
+}
+
+#[test]
+fn overflowing_footer_is_written_and_cuts() {
+    let header = "g/ · 1 file · 1 line · 2 B\n";
+    let child = "  a.txt  1 line · 2 B · a\n";
+    let mut budget = Budget::new(NonZeroUsize::new(header.len() + child.len()));
+    assert_eq!(
+        directory(&hiding(1), 120, &mut budget),
+        Admitted::Cut(format!("{header}{child}  … 1 ignored entry hidden\n"))
+    );
+    assert!(!budget.admit(1));
+}
+
 #[test]
 fn header_refused_is_skipped() {
     let d = listing("d", &[("f", b"x")]);

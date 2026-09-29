@@ -1,0 +1,129 @@
+//! The shape of a walked directory: totals, direct children, and query groups.
+
+use gander_count::Count;
+use std::ffi::OsString;
+use std::ops::AddAssign;
+
+/// Counts over a set of files, plus the entries that could not be read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Totals {
+    /// Files read.
+    pub files: u64,
+    /// Lines in text files; binary files add none.
+    pub lines: u64,
+    /// Bytes in all files read.
+    pub bytes: u64,
+    /// Entries that could not be read.
+    pub unreadable: u64,
+}
+
+impl AddAssign for Totals {
+    fn add_assign(&mut self, other: Self) {
+        self.files += other.files;
+        self.lines += other.lines;
+        self.bytes += other.bytes;
+        self.unreadable += other.unreadable;
+    }
+}
+
+/// What an entry in a directory summary's body is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChildKind {
+    /// A directory, with the totals of everything below it.
+    Dir(Totals),
+    /// A text file.
+    Text {
+        /// Its lines and bytes.
+        count: Count,
+        /// Its first non-blank line without leading whitespace, when it has one.
+        hint: Option<Vec<u8>>,
+    },
+    /// A binary file.
+    Binary {
+        /// Its size.
+        bytes: u64,
+    },
+    /// A file that could not be read.
+    Unreadable,
+}
+
+impl ChildKind {
+    pub(crate) fn bytes(&self) -> u64 {
+        match self {
+            Self::Dir(totals) => totals.bytes,
+            Self::Text { count, .. } => count.bytes(),
+            Self::Binary { bytes } => *bytes,
+            Self::Unreadable => 0,
+        }
+    }
+}
+
+/// An entry in a directory summary's body: a direct child, or a selected file in a query.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Child {
+    /// The name, or the path relative to the argument in a query body.
+    pub name: OsString,
+    /// Its counts, or why it has none.
+    pub kind: ChildKind,
+}
+
+/// A direct child the walk skipped as hidden or ignored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hidden {
+    /// The file name, never a path.
+    pub name: OsString,
+    /// Whether the entry is a directory.
+    pub dir: bool,
+}
+
+/// The lines after a directory summary's header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Body {
+    /// One line per direct child, without a query.
+    Children(Vec<Child>),
+    /// One line per file, named by its path relative to the argument.
+    Files(Vec<Child>),
+    /// One line per group of selected files.
+    Groups(Vec<Group>),
+}
+
+/// A walked directory with its body in display order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listing {
+    /// The directory argument as displayed, lossy for a path that is not UTF-8.
+    pub name: String,
+    /// Totals for the whole tree.
+    pub totals: Totals,
+    /// The lines after the header.
+    pub body: Body,
+    /// Entries anywhere in the tree the walk skipped as hidden or ignored.
+    pub hidden: u64,
+    /// The skipped direct children, names without a leading `.` first, each group by bytes.
+    pub hidden_names: Vec<Hidden>,
+}
+
+/// A group line: the selected files below a directory, or directly in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Group {
+    /// Path relative to the argument, `/` separated; empty for the argument itself.
+    pub path: OsString,
+    /// Whether the group holds only the files directly in `path`.
+    pub direct: bool,
+    /// Totals of the files in the group.
+    pub totals: Totals,
+}
+
+impl Group {
+    /// Returns the text label: `PATH/` for a directory, `PATH/*` or `*` for a direct group.
+    #[must_use]
+    pub fn label(&self) -> OsString {
+        let mut label = self.path.clone();
+        if !label.is_empty() {
+            label.push("/");
+        }
+        if self.direct {
+            label.push("*");
+        }
+        label
+    }
+}

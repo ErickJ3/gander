@@ -1,0 +1,18 @@
+[package]
+name = "gander-tree"
+version = "0.0.0"
+description = "Directory summaries for gander"
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+gander-count.workspace = true
+gander-detect.workspace = true
+ignore.workspace = true
+log.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,21 @@
+//! Directory summaries: the walk, tree totals, query folds and `--glob` selection.
+//!
+//! [`walk`] reads a directory argument into a [`Tree`], which folds every file into one entry
+//! per direct child, or into a [`Fold`] when a [`Query`] is active, and yields a [`Listing`].
+//! This is the only crate that knows `ignore`. It builds no summary text and knows nothing of
+//! file samples or argument parsing; only [`GlobError`] names the `--glob` flag, so its
+//! message reaches users unchanged. It sits on `gander-count` and `gander-detect`;
+//! `gander-render` and `gander-cli` sit above it.
+#![forbid(unsafe_code)]
+
+mod listing;
+mod query;
+mod selection;
+mod tree;
+mod walk;
+
+pub use listing::{Body, Child, ChildKind, Group, Hidden, Listing, Totals};
+pub use query::{Fold, Query};
+pub use selection::{GlobError, Selection};
+pub use tree::{Scanned, Tree, scan};
+pub use walk::{Walked, walk};

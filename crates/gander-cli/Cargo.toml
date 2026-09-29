@@ -1,0 +1,28 @@
+[package]
+name = "gander-cli"
+version = "0.1.0"
+description = "Summarize a file or stream at a glance"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "gander"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+gander-init.workspace = true
+gander-render.workspace = true
+gander-summary.workspace = true
+gander-tree.workspace = true
+log.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+gander-count.workspace = true
+ignore.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

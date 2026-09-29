@@ -1,0 +1,407 @@
+//! Every user-facing summary string, built from counts and samples.
+//!
+//! Owns the text layouts, the [`json`] objects, [`escape`] and the `--max-output` [`Budget`].
+//! Analysis crates return data and never build text; this crate turns that data into text
+//! and does no IO. It sits on `gander-count`, `gander-detect`, `gander-summary` and
+//! `gander-tree`; `gander-cli` sits above it.
+#![forbid(unsafe_code)]
+
+mod budget;
+pub mod json;
+
+pub use budget::Budget;
+use gander_count::Count;
+use gander_detect::{Delimited, Delimiter, Format};
+use gander_summary::Summary;
+use gander_tree::{Body, ChildKind, Hidden, Listing, Totals};
+use std::ffi::OsStr;
+
+/// Renders a file summary: a header line ending in the format label, the `columns:` line of
+/// a table with a header, then the first and last samples. Binary input is the header alone,
+/// without a line count.
+#[must_use]
+pub fn summary(s: &Summary, width: usize) -> String {
+    let source = clean(s.source.as_bytes(), usize::MAX);
+    let size = fmt_size(s.count.bytes());
+    if s.format == Format::Binary {
+        return format!("{source} · {size} · binary\n");
+    }
+    let lines = s.count.lines();
+    let mut out = format!(
+        "{source} · {} {} · {size}",
+        fmt_count(lines),
+        line_noun(lines)
+    );
+    if let Some(label) = label(&s.format) {
+        out += " · ";
+        out += &label;
+    }
+    out.push('\n');
+    let pad = if let Some(names) = s.format.header() {
+        out += &columns(names, width);
+        "columns:".len()
+    } else {
+        "first:".len()
+    };
+    for (label, lines) in [("first:", &s.first), ("last:", &s.last)] {
+        for (i, l) in lines.iter().enumerate() {
+            let tag = if i == 0 { label } else { "" };
+            out += &format!("{tag:<pad$} {}\n", clean(l, width));
+        }
+    }
+    out
+}
+
+/// Returns the header label for `format`, or `None` for plain text.
+fn label(format: &Format) -> Option<String> {
+    let label = match format {
+        Format::Text => return None,
+        Format::Binary => "binary",
+        Format::Json => "JSON",
+        Format::JsonLines => "JSON Lines",
+        Format::Delimited(Delimited { delimiter, header }) => {
+            let header = if header.is_some() {
+                "with header"
+            } else {
+                "no header"
+            };
+            let name = match delimiter {
+                Delimiter::Tab => return Some(format!("TSV ({header})")),
+                Delimiter::Comma => "comma",
+                Delimiter::Semicolon => "semicolon",
+                Delimiter::Pipe => "pipe",
+            };
+            return Some(format!("CSV ({name}-delimited, {header})"));
+        }
+        Format::Logfmt => "logfmt",
+        Format::Yaml => "YAML",
+        Format::Xml => "XML",
+        Format::AccessLog => "access log",
+        Format::Syslog => "syslog",
+        Format::Columnar => "columnar",
+    };
+    Some(label.to_owned())
+}
+
+/// Returns the `columns:` line naming `names`.
+///
+/// Names are kept whole and added in order while the line, with the ` … +K more` it then
+/// needs, fits `width`; the first that does not fit stops the list.
+fn columns(names: &[Vec<u8>], width: usize) -> String {
+    let mut line = "columns:".to_owned();
+    let mut shown = 0;
+    for (i, name) in names.iter().enumerate() {
+        let name = escape(name);
+        let sep = if i == 0 { " " } else { ", " };
+        let suffix = more(names.len() - i - 1);
+        let len = [line.as_str(), sep, &name, &suffix]
+            .iter()
+            .map(|s| s.chars().count())
+            .sum::<usize>();
+        if len > width {
+            break;
+        }
+        line += sep;
+        line += &name;
+        shown += 1;
+    }
+    line += &more(names.len() - shown);
+    let mut line = cut(line, width);
+    line.push('\n');
+    line
+}
+
+/// Returns ` … +K more` for `k` names left out, or nothing when none are.
+fn more(k: usize) -> String {
+    if k == 0 {
+        String::new()
+    } else {
+        format!(" … +{} more", fmt_count(k as u64))
+    }
+}
+
+/// Renders the passthrough summary line, `[label] N lines · SIZE`, or `[label] 0 lines`
+/// for empty input.
+#[must_use]
+pub fn passthrough(label: &str, count: Count) -> String {
+    let label = clean(label.as_bytes(), usize::MAX);
+    if count.bytes() == 0 {
+        return format!("[{label}] 0 lines\n");
+    }
+    let lines = count.lines();
+    format!(
+        "[{label}] {} {} · {}\n",
+        fmt_count(lines),
+        line_noun(lines),
+        fmt_size(count.bytes())
+    )
+}
+
+/// Renders the summary line for a passthrough cut short by a closed stdout,
+/// `[label] ≥ N lines · partial: downstream closed early`, where N is a lower bound.
+#[must_use]
+pub fn partial(label: &str, count: Count) -> String {
+    let lines = count.lines();
+    format!(
+        "[{}] ≥ {} {} · partial: downstream closed early\n",
+        clean(label.as_bytes(), usize::MAX),
+        fmt_count(lines),
+        line_noun(lines)
+    )
+}
+
+/// Renders the notice written in place of summaries that exceed `--max-output`.
+#[must_use]
+pub fn skipped(inputs: usize) -> String {
+    let noun = if inputs == 1 { "input" } else { "inputs" };
+    format!("… skipped {inputs} {noun} (--max-output)\n")
+}
+
+/// A summary as admitted by the `--max-output` budget.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[must_use = "an admitted summary was charged to the budget and must be written"]
+pub enum Admitted {
+    /// The summary did not fit, so none of it may be written.
+    Skipped,
+    /// Every line fit.
+    Complete(String),
+    /// The budget ran out inside this summary, so no later summary may be written.
+    Cut(String),
+}
+
+/// Renders a directory summary: a header with tree totals, preceded by the `--glob` patterns
+/// in `glob` when given, one line per body entry cut to `width`, then the hidden entries
+/// footer, admitting each line against `budget`.
+///
+/// The footer is written even when it does not fit, so a cut listing still says what it hid.
+pub fn directory(
+    listing: &Listing,
+    glob: Option<&[String]>,
+    width: usize,
+    budget: &mut Budget,
+) -> Admitted {
+    let name = clean(listing.name.as_bytes(), usize::MAX);
+    let slash = if name.ends_with('/') { "" } else { "/" };
+    let mut out = format!("{name}{slash} · ");
+    if let Some(patterns) = glob {
+        let patterns: Vec<String> = patterns.iter().map(|p| escape(p.as_bytes())).collect();
+        out += &patterns.join(" ");
+        out += " · ";
+    }
+    out += &totals(listing.totals);
+    out.push('\n');
+    if !budget.admit(out.len()) {
+        return Admitted::Skipped;
+    }
+    let rows = rows(&listing.body);
+    let pad = rows
+        .iter()
+        .map(|(n, _)| n.chars().count())
+        .max()
+        .unwrap_or(0);
+    let footer = hidden_footer(listing.hidden, &listing.hidden_names, width);
+    for (i, (name, fields)) in rows.iter().enumerate() {
+        let mut line = cut(format!("  {name:<pad$}  {fields}"), width);
+        line.push('\n');
+        if !budget.admit(line.len()) {
+            let more = rows.len() - i;
+            out += &format!("  … +{} more (--max-output)\n", fmt_count(more as u64));
+            out += footer.as_deref().unwrap_or_default();
+            return Admitted::Cut(out);
+        }
+        out += &line;
+    }
+    let Some(footer) = footer else {
+        return Admitted::Complete(out);
+    };
+    let fits = budget.admit(footer.len());
+    out += &footer;
+    if fits {
+        Admitted::Complete(out)
+    } else {
+        Admitted::Cut(out)
+    }
+}
+
+/// Returns the name and fields of each line of `body`.
+fn rows(body: &Body) -> Vec<(String, String)> {
+    match body {
+        Body::Children(children) => children
+            .iter()
+            .map(|c| {
+                let dir = matches!(c.kind, ChildKind::Dir(_));
+                (entry_name(&c.name, dir), fields(&c.kind))
+            })
+            .collect(),
+        Body::Files(files) => files
+            .iter()
+            .map(|c| (entry_name(&c.name, false), fields(&c.kind)))
+            .collect(),
+        Body::Groups(groups) => groups
+            .iter()
+            .map(|g| (entry_name(&g.label(), false), totals(g.totals)))
+            .collect(),
+    }
+}
+
+/// Returns the footer line counting `n` hidden entries and naming the direct ones in `names`,
+/// or `None` when there are none.
+///
+/// Names are kept whole and added in order while the line, with the `+K` it then needs, fits
+/// `width`; the first that does not fit stops the list, so a shorter later name never jumps it.
+fn hidden_footer(n: u64, names: &[Hidden], width: usize) -> Option<String> {
+    if n == 0 {
+        return None;
+    }
+    let mut line = format!("  … {} hidden", fmt_count(n));
+    if names.is_empty() {
+        line += " below";
+    } else {
+        line.push(':');
+        let mut shown = 0;
+        for hidden in names {
+            let name = entry_name(&hidden.name, hidden.dir);
+            let sep = if shown == 0 { " " } else { "  " };
+            let rest = n.saturating_sub(shown + 1);
+            let suffix = if rest == 0 {
+                String::new()
+            } else {
+                format!("  +{}", fmt_count(rest))
+            };
+            let len = [line.as_str(), sep, &name, &suffix]
+                .iter()
+                .map(|s| s.chars().count())
+                .sum::<usize>();
+            if len > width {
+                break;
+            }
+            line += sep;
+            line += &name;
+            shown += 1;
+        }
+        let rest = n.saturating_sub(shown);
+        if rest > 0 {
+            line += if shown == 0 { " +" } else { "  +" };
+            line += &fmt_count(rest);
+        }
+    }
+    let mut line = cut(line, width);
+    line.push('\n');
+    Some(line)
+}
+
+/// Returns `name` escaped for display, with a trailing `/` when it is a directory.
+fn entry_name(name: &OsStr, dir: bool) -> String {
+    let mut s = escape(name.as_encoded_bytes());
+    if dir {
+        s.push('/');
+    }
+    s
+}
+
+fn totals(t: Totals) -> String {
+    let files = if t.files == 1 { "file" } else { "files" };
+    let mut s = format!(
+        "{} {files} · {} {} · {}",
+        fmt_count(t.files),
+        fmt_count(t.lines),
+        line_noun(t.lines),
+        fmt_size(t.bytes)
+    );
+    if t.unreadable > 0 {
+        s += &format!(" · {} unreadable", fmt_count(t.unreadable));
+    }
+    s
+}
+
+fn fields(kind: &ChildKind) -> String {
+    match kind {
+        ChildKind::Dir(t) => totals(*t),
+        ChildKind::Text { count, hint } => {
+            let lines = count.lines();
+            let mut s = format!(
+                "{} {} · {}",
+                fmt_count(lines),
+                line_noun(lines),
+                fmt_size(count.bytes())
+            );
+            if let Some(hint) = hint {
+                s += " · ";
+                s += &escape(hint);
+            }
+            s
+        }
+        ChildKind::Binary { bytes } => format!("{} · binary", fmt_size(*bytes)),
+        ChildKind::Unreadable => "unreadable".to_owned(),
+    }
+}
+
+fn line_noun(n: u64) -> &'static str {
+    if n == 1 { "line" } else { "lines" }
+}
+
+/// Escapes control characters so raw bytes never reach the terminal, then cuts
+/// to `width` characters.
+fn clean(raw: &[u8], width: usize) -> String {
+    cut(escape(raw), width)
+}
+
+/// Returns `raw` as lossy UTF-8 with every control character but tab escaped, so raw bytes
+/// never reach the terminal.
+#[must_use]
+pub fn escape(raw: &[u8]) -> String {
+    let mut s = String::new();
+    for c in String::from_utf8_lossy(raw).chars() {
+        if c.is_control() && c != '\t' {
+            s.extend(c.escape_default());
+        } else {
+            s.push(c);
+        }
+    }
+    s
+}
+
+/// Cuts `s` to `width` characters, the last kept one replaced by `…`.
+fn cut(mut s: String, width: usize) -> String {
+    if s.chars().count() > width {
+        let cut = s
+            .char_indices()
+            .nth(width.saturating_sub(1))
+            .map_or(s.len(), |(i, _)| i);
+        s.truncate(cut);
+        s.push('…');
+    }
+    s
+}
+
+fn fmt_count(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn fmt_size(b: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    if b < 1024 {
+        return format!("{b} B");
+    }
+    let (mut v, mut u) = (b as f64, 0);
+    while v >= 1024.0 && u < UNITS.len() - 1 {
+        v /= 1024.0;
+        u += 1;
+    }
+    if v < 10.0 {
+        format!("{v:.1} {}", UNITS[u])
+    } else {
+        format!("{v:.0} {}", UNITS[u])
+    }
+}
+
+#[cfg(test)]
+mod tests;

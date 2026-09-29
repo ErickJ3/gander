@@ -1,5 +1,6 @@
 //! Running the binary and making fixtures.
 
+use std::ffi::OsStr;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -8,11 +9,27 @@ use std::{fs, thread};
 
 pub(crate) const BIN: &str = env!("CARGO_BIN_EXE_gander");
 
+/// Returns a command for `program` with `GANDER_LOG` removed, so a developer's environment
+/// cannot add log lines to stderr, including in a `gander` that a `bash` script starts.
+pub(crate) fn command(program: &str) -> Command {
+    let mut command = Command::new(program);
+    command.env_remove("GANDER_LOG");
+    command
+}
+
 /// Runs `gander` with `args`, feeding `stdin` and capturing stdout and stderr, which
 /// are pipes and so never terminals.
 pub(crate) fn gander(args: &[&str], stdin: &[u8]) -> Output {
-    let mut child = Command::new(BIN)
-        .args(args)
+    feed(command(BIN).args(args), stdin)
+}
+
+/// Runs `gander` as [`gander`] does, with `GANDER_LOG` set to `level`.
+pub(crate) fn gander_log(level: impl AsRef<OsStr>, args: &[&str], stdin: &[u8]) -> Output {
+    feed(command(BIN).env("GANDER_LOG", level).args(args), stdin)
+}
+
+fn feed(command: &mut Command, stdin: &[u8]) -> Output {
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -68,7 +85,31 @@ pub(crate) fn scratch_dir(name: &str) -> PathBuf {
     path
 }
 
-/// Returns every byte value plus CRLF endings and an unterminated last line.
+/// Creates a fresh directory `name` holding each `(path, content)`, with parent directories.
+pub(crate) fn dir_with(name: &str, files: &[(&str, &[u8])]) -> PathBuf {
+    let root = scratch_dir(name);
+    for (path, content) in files {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    root
+}
+
+/// Removes every permission from `path`.
+#[cfg(unix)]
+pub(crate) fn lock(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+}
+
+/// Returns whether mode 000 actually denies access to directory `path`, which it does not
+/// for root.
+#[cfg(unix)]
+pub(crate) fn denied(path: &Path) -> bool {
+    fs::read_dir(path).is_err()
+}
+
 /// Restores owner access below `path`, so fixtures made unreadable by an earlier run can be
 /// removed.
 #[cfg(unix)]
@@ -92,6 +133,7 @@ fn make_removable(path: &Path) {
 #[cfg(not(unix))]
 fn make_removable(_: &Path) {}
 
+/// Returns every byte value plus CRLF endings and an unterminated last line.
 pub(crate) fn binary_fixture() -> Vec<u8> {
     let mut bytes: Vec<u8> = (0..=255).collect();
     bytes.extend_from_slice(b"\r\nline\r\n\0\xfflast");

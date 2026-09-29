@@ -3,18 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::helpers::{gander, scratch, scratch_dir, text};
-
-/// Creates a fresh directory `name` holding each `(path, content)`, with parent directories.
-fn dir_with(name: &str, files: &[(&str, &[u8])]) -> PathBuf {
-    let root = scratch_dir(name);
-    for (path, content) in files {
-        let path = root.join(path);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, content).unwrap();
-    }
-    root
-}
+use crate::helpers::{dir_with, gander, scratch, scratch_dir, text};
 
 fn arg(path: &Path) -> &str {
     path.to_str().unwrap()
@@ -278,21 +267,13 @@ fn files_and_directories_in_argument_order() {
 #[cfg(unix)]
 mod unix {
     use std::fs;
-    use std::os::unix::fs::{PermissionsExt, symlink};
-    use std::path::Path;
+    use std::os::unix::fs::symlink;
     use std::process::Command;
 
-    use super::{arg, big, dir_with};
-    use crate::helpers::{BIN, gander, scratch, scratch_dir, text, wait_with_timeout};
-
-    fn lock(path: &Path) {
-        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
-    }
-
-    /// Returns whether mode 000 actually denies access, which it does not for root.
-    fn denied(path: &Path) -> bool {
-        fs::read_dir(path).is_err()
-    }
+    use super::{arg, big};
+    use crate::helpers::{
+        BIN, command, denied, dir_with, gander, lock, scratch, scratch_dir, text, wait_with_timeout,
+    };
 
     #[test]
     fn symlinks_and_fifos_inside_the_tree_are_not_followed() {
@@ -302,7 +283,7 @@ mod unix {
         symlink(l.join("a.txt"), l.join("file-link")).unwrap();
         let fifo = Command::new("mkfifo").arg(l.join("pipe")).status().unwrap();
         assert!(fifo.success());
-        let mut command = Command::new(BIN);
+        let mut command = command(BIN);
         command.arg(arg(&l));
         let out = wait_with_timeout(command);
         assert!(out.status.success(), "{}", text(&out.stderr));
@@ -407,7 +388,7 @@ mod unix {
     #[test]
     fn closed_stdout() {
         let d = big("dir-closed", 1000);
-        let mut command = Command::new("bash");
+        let mut command = command("bash");
         command.args([
             "-c",
             r#"set -o pipefail; "$0" "$1" | head -1; echo "gander=${PIPESTATUS[0]}""#,

@@ -18,7 +18,10 @@ pub(crate) fn run(inputs: &[Input], config: &Config) -> Result<Status, Error> {
     let mut out = report::destination(config.output.as_deref(), io::stdout().lock())?;
     match write_summaries(inputs, config, &mut out) {
         Ok(status) => Ok(status),
-        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(Status::DownstreamClosed),
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => {
+            log::debug!("summary destination closed, stopping early");
+            Ok(Status::DownstreamClosed)
+        }
         Err(e) => Err(Error::WriteSummary(e)),
     }
 }
@@ -29,18 +32,24 @@ fn write_summaries(inputs: &[Input], config: &Config, out: &mut dyn Write) -> io
     for (i, input) in inputs.iter().enumerate() {
         let text = match input {
             Input::Path(path) if fs::metadata(path).is_ok_and(|m| m.is_dir()) => {
+                log::debug!("{input}: reading as a directory");
                 directory(input, path, config, &mut budget, &mut status)
             }
-            Input::Path(_) | Input::Stdin => file(input, config, &mut budget, &mut status),
+            Input::Path(_) | Input::Stdin => {
+                log::debug!("{input}: reading as a file");
+                file(input, config, &mut budget, &mut status)
+            }
         };
         match text {
             None => {}
             Some(Admitted::Complete(text)) => out.write_all(text.as_bytes())?,
             Some(Admitted::Skipped) => {
+                log::debug!("{input}: summary refused by --max-output");
                 out.write_all(render::skipped(inputs.len() - i).as_bytes())?;
                 break;
             }
             Some(Admitted::Cut(text)) => {
+                log::debug!("{input}: summary cut by --max-output");
                 out.write_all(text.as_bytes())?;
                 let rest = inputs.len() - i - 1;
                 if rest > 0 {

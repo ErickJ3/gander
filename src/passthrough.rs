@@ -38,17 +38,22 @@ pub(crate) fn run(config: &Config) -> Result<Status, Error> {
     let label = config.label.as_deref().unwrap_or("stdin");
     let (status, mut text) = match copy(io::stdin().lock(), io::stdout().lock()) {
         Ok(Copied::Complete(count)) => {
+            log::debug!("copy complete: {} bytes", count.bytes());
             if config.if_empty && count.bytes() > 0 {
                 return Ok(Status::Complete);
             }
             (Status::Complete, render::passthrough(label, count))
         }
-        // `copy` writes only after reading bytes, so the input was not empty even when
-        // `count` is zero.
-        Ok(Copied::DownstreamClosed(_)) if config.if_empty => {
-            return Ok(Status::DownstreamClosed);
-        }
         Ok(Copied::DownstreamClosed(count)) => {
+            log::debug!(
+                "stdout closed, copy stopped after at least {} bytes",
+                count.bytes()
+            );
+            // `copy` writes only after reading bytes, so the input was not empty even when
+            // `count` is zero.
+            if config.if_empty {
+                return Ok(Status::DownstreamClosed);
+            }
             (Status::DownstreamClosed, render::partial(label, count))
         }
         Err(CopyError::Read(source)) => {
@@ -60,11 +65,15 @@ pub(crate) fn run(config: &Config) -> Result<Status, Error> {
         Err(CopyError::Write(e)) => return Err(Error::WriteStdout(e)),
     };
     if !Budget::new(config.max_output).admit(text.len()) {
+        log::debug!("{label}: summary refused by --max-output");
         text = render::skipped(1);
     }
     match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
         Ok(()) => Ok(status),
-        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(Status::DownstreamClosed),
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => {
+            log::debug!("summary destination closed, summary dropped");
+            Ok(Status::DownstreamClosed)
+        }
         Err(e) => Err(Error::WriteSummary(e)),
     }
 }

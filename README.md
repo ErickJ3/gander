@@ -187,6 +187,33 @@ inside a directory, can't be read (everything else is still summarized). Reading
 through to stdout, or writing the summary fails. A closed stdout isn't an error, so `gander` never changes a
 pipeline's exit status, including under `set -o pipefail`.
 
+## Debugging
+
+Set `GANDER_LOG` to see why `gander` did what it did: which mode it picked, each
+input it read, every entry inside a directory it could not read, entries skipped
+or ignored, and summaries cut by `--max-output`. The value is a level, `off`,
+`error`, `warn`, `info`, `debug` or `trace`, in any case; unset or empty means
+`off`. Log lines go to stderr, even with `-o`, one per event:
+
+```console
+$ printf 'a\n' | GANDER_LOG=debug gander -
+gander: debug: gander_cli: mode summarize: stdin is not a terminal, stdout is not a terminal
+gander: debug: gander_cli::summarize: stdin: reading as a file
+stdin · 1 line · 2 B
+first: a
+```
+
+The form is `gander: LEVEL: TARGET: MESSAGE`, where TARGET is the part of
+`gander`, or of a library it uses, that wrote the line. Control characters are
+escaped. Any other value prints one warning, `gander: invalid GANDER_LOG value
+"VALUE", expected off, error, warn, info, debug or trace`, and leaves logging
+off; nothing else changes, exit status included.
+
+Logging never changes stdout, the summary, or the exit status, but log lines are
+not bounded by `--max-output` (`trace` on a large tree is long), and their text
+is not a stable interface. Scripts that parse stderr should leave `GANDER_LOG`
+unset.
+
 ## Format detection
 
 `gander` recognizes JSON, JSON Lines, CSV, TSV, logfmt, YAML, XML,

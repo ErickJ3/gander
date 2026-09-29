@@ -2,6 +2,7 @@
 
 use clap::Parser;
 use gander_cli::{Config, Error, Input, Status, Terminal, UsageError};
+use std::env;
 use std::io::{self, IsTerminal, Write};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
@@ -56,6 +57,11 @@ struct Cli {
 }
 
 fn main() -> ExitCode {
+    if let Some(level) = env::var_os("GANDER_LOG")
+        && let Err(error) = gander_cli::init_logger(&level)
+    {
+        _ = writeln!(io::stderr(), "gander: {error}");
+    }
     let cli = Cli::parse();
     // No detection yet, so --no-detect has nothing to skip.
     _ = cli.no_detect;

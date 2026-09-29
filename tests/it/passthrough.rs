@@ -112,16 +112,79 @@ fn dash_summarizes_instead_of_passing_through() {
 }
 
 #[test]
-fn unimplemented_flags_exit_2_and_copy_nothing() {
-    for (flag, message) in [
-        ("--json", "gander: --json is not implemented yet\n"),
-        ("-l", "gander: --live is not implemented yet\n"),
-    ] {
-        let out = gander(&[flag], b"a\n");
-        assert_eq!(out.status.code(), Some(2), "{flag}");
-        assert!(out.stdout.is_empty(), "{flag}");
-        assert_eq!(text(&out.stderr), message);
-    }
+fn live_exits_2_and_copies_nothing() {
+    let out = gander(&["-l"], b"a\n");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    assert_eq!(text(&out.stderr), "gander: --live is not implemented yet\n");
+}
+
+#[test]
+fn json_object_goes_to_stderr() {
+    let out = gander(&["--json"], b"a\nb\n");
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"a\nb\n");
+    assert_eq!(
+        text(&out.stderr),
+        concat!(
+            r#"{"schema":1,"source":"stdin","kind":"file","partial":false,"lines":2,"bytes":4,"#,
+            r#""format":null,"first":["a"],"last":["b"]}"#,
+            "\n"
+        )
+    );
+}
+
+#[test]
+fn json_empty_input() {
+    let out = gander(&["--json", "-L", "e"], b"");
+    assert!(out.status.success());
+    assert!(out.stdout.is_empty());
+    assert_eq!(
+        text(&out.stderr),
+        concat!(
+            r#"{"schema":1,"source":"e","kind":"file","partial":false,"lines":0,"bytes":0,"#,
+            r#""format":null,"first":[],"last":[]}"#,
+            "\n"
+        )
+    );
+}
+
+#[test]
+fn json_object_goes_to_output_file() {
+    let path = scratch("passthrough-sum.json");
+    let out = gander(&["--json", "-o", path.to_str().unwrap()], b"a\n");
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"a\n");
+    assert!(out.stderr.is_empty());
+    let sum = fs::read_to_string(&path).unwrap();
+    assert!(sum.starts_with(r#"{"schema":1,"source":"stdin","#), "{sum}");
+    assert!(sum.ends_with("}\n"), "{sum}");
+}
+
+#[test]
+fn json_samples_follow_n() {
+    let out = gander(&["--json", "-n", "2"], b"a\nb\nc\nd\n");
+    assert_eq!(out.stdout, b"a\nb\nc\nd\n");
+    assert!(
+        text(&out.stderr).ends_with(concat!(r#""first":["a","b"],"last":["c","d"]}"#, "\n")),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn json_max_output_writes_skipped_line() {
+    let out = gander(&["--json", "--max-output", "5"], b"a\n");
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"a\n");
+    assert_eq!(text(&out.stderr), "{\"schema\":1,\"skipped\":1}\n");
+}
+
+#[test]
+fn text_output_ignores_samples_and_width() {
+    let out = gander(&["-n", "5", "--width", "3"], b"a\nb\n");
+    assert_eq!(out.stdout, b"a\nb\n");
+    assert_eq!(text(&out.stderr), "[stdin] 2 lines · 4 B\n");
 }
 
 #[cfg(unix)]
@@ -241,6 +304,19 @@ mod unix {
         let (_, stderr, gander) = yes_to_head("--max-output 5", "");
         assert_eq!(gander, "0");
         assert_eq!(stderr, "… skipped 1 input (--max-output)\n");
+    }
+
+    #[test]
+    fn closed_downstream_writes_partial_json_and_exits_0() {
+        let (stdout, stderr, gander) = yes_to_head("--json", "");
+        assert_eq!(stdout, "y\n");
+        assert_eq!(gander, "0");
+        let (line, rest) = stderr.split_once('\n').unwrap();
+        assert!(rest.is_empty(), "{stderr:?}");
+        let object: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert_eq!(object["partial"], true);
+        assert_eq!(object["first"], serde_json::json!(["y"]));
+        assert_eq!(object["last"], serde_json::json!(["y"]));
     }
 
     #[test]

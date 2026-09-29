@@ -4,7 +4,7 @@ mod cli;
 
 use clap::Parser;
 use cli::{Cli, Command, InitArgs};
-use gander_cli::{Config, Error, InitTarget, Input, Status, Terminal, UsageError};
+use gander_cli::{Config, Error, InitTarget, Input, Status, Style, Terminal, UsageError};
 use std::env;
 use std::io::{self, IsTerminal, Write};
 use std::num::NonZeroUsize;
@@ -44,9 +44,6 @@ fn main() -> ExitCode {
 fn summarize(cli: Cli) -> Result<Status, Error> {
     // No detection yet, so --no-detect has nothing to skip.
     _ = cli.no_detect;
-    if cli.json {
-        return Err(UsageError::NotImplemented("--json").into());
-    }
     if cli.live {
         return Err(UsageError::NotImplemented("--live").into());
     }
@@ -60,6 +57,7 @@ fn summarize(cli: Cli) -> Result<Status, Error> {
         max_output: NonZeroUsize::new(cli.max_output),
         if_empty: cli.if_empty,
         output: cli.output,
+        style: if cli.json { Style::Json } else { Style::Text },
     })
 }
 

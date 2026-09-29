@@ -1,0 +1,168 @@
+//! Unit tests for the JSON renderer: exact shapes, escaping, width cuts, and the budget.
+
+use super::*;
+use crate::summary::scan;
+use crate::tree::{self, Tree};
+use std::num::NonZeroUsize;
+use std::path::Path;
+
+fn summary(input: &[u8], n: usize) -> Summary {
+    scan("a.txt".into(), input, n).unwrap()
+}
+
+fn listing(name: &str, files: &[(&str, &[u8])]) -> Listing {
+    let mut tree = Tree::new(name.into());
+    for (path, content) in files {
+        tree.record(Path::new(path), &tree::scan(*content).unwrap());
+    }
+    tree.into_sorted()
+}
+
+fn budget(limit: usize) -> Budget {
+    Budget::new(NonZeroUsize::new(limit))
+}
+
+#[test]
+fn control_characters_become_escapes_and_round_trip() {
+    let s = "\x1b[31m\x7f\u{9b}\n";
+    let line = to_line(&s);
+    assert_eq!(line, "\"\\u001b[31m\\u007f\\u009b\\n\"\n");
+    let back: String = serde_json::from_str(&line).unwrap();
+    assert_eq!(back, s);
+}
+
+#[test]
+fn two_line_file_object() {
+    assert_eq!(
+        file(&summary(b"a\nb\n", 1), 120, false),
+        concat!(
+            r#"{"schema":1,"source":"a.txt","kind":"file","partial":false,"lines":2,"bytes":4,"#,
+            r#""format":null,"first":["a"],"last":["b"]}"#,
+            "\n"
+        )
+    );
+}
+
+#[test]
+fn empty_input_has_empty_samples() {
+    assert_eq!(
+        file(&summary(b"", 1), 120, false),
+        concat!(
+            r#"{"schema":1,"source":"a.txt","kind":"file","partial":false,"lines":0,"bytes":0,"#,
+            r#""format":null,"first":[],"last":[]}"#,
+            "\n"
+        )
+    );
+}
+
+#[test]
+fn samples_cut_to_width_and_lossy() {
+    let line = file(&summary(b"abcdef\na\xffb\n", 1), 4, true);
+    assert!(line.contains(r#""partial":true"#), "{line}");
+    assert!(
+        line.contains(r#""first":["abc…"],"last":["a�b"]"#),
+        "{line}"
+    );
+}
+
+#[test]
+fn skipped_line() {
+    assert_eq!(skipped(3), "{\"schema\":1,\"skipped\":3}\n");
+}
+
+fn mixed() -> Listing {
+    listing(
+        "d",
+        &[
+            ("sub/a.rs", b"//! alpha\n"),
+            ("sub/b.rs", b"b\nb\n"),
+            ("x.txt", b"\n\n  hello\n"),
+            ("y.bin", b"\0\x01"),
+            ("z.txt", b"\n \n"),
+        ],
+    )
+}
+
+const MIXED: &str = concat!(
+    r#"{"schema":1,"source":"d","kind":"directory","partial":false,"files":5,"lines":8,"#,
+    r#""bytes":29,"unreadable":0,"hidden":0,"children":["#,
+    r#"{"name":"sub","kind":"directory","files":2,"lines":3,"bytes":14,"unreadable":0},"#,
+    r#"{"name":"x.txt","kind":"file","lines":3,"bytes":10,"hint":"hello"},"#,
+    r#"{"name":"z.txt","kind":"file","lines":2,"bytes":3,"hint":null},"#,
+    r#"{"name":"y.bin","kind":"binary","bytes":2}]}"#,
+    "\n"
+);
+
+#[test]
+fn mixed_directory_object() {
+    assert_eq!(
+        directory(&mixed(), 120, &mut Budget::new(None)),
+        Admitted::Complete(MIXED.to_owned())
+    );
+}
+
+#[test]
+fn unreadable_child_and_hint_cut() {
+    let mut tree = Tree::new("u".into());
+    tree.record(
+        Path::new("h.txt"),
+        &tree::scan(&b"hello world\n"[..]).unwrap(),
+    );
+    tree.fail(Path::new("locked"));
+    let Admitted::Complete(line) = directory(&tree.into_sorted(), 5, &mut Budget::new(None)) else {
+        unreachable!("an unlimited budget admits everything");
+    };
+    assert!(line.contains(r#""unreadable":1,"hidden":0,"#), "{line}");
+    assert!(
+        line.contains(r#"{"name":"h.txt","kind":"file","lines":1,"bytes":12,"hint":"hell…"}"#),
+        "{line}"
+    );
+    assert!(
+        line.contains(r#"{"name":"locked","kind":"unreadable"}"#),
+        "{line}"
+    );
+}
+
+#[test]
+fn exact_fit_is_complete() {
+    assert_eq!(
+        directory(&mixed(), 120, &mut budget(MIXED.len())),
+        Admitted::Complete(MIXED.to_owned())
+    );
+}
+
+#[test]
+fn object_without_children_that_does_not_fit_is_skipped() {
+    let empty = to_line(&Directory {
+        schema: SCHEMA,
+        source: "d",
+        kind: "directory",
+        partial: false,
+        files: 5,
+        lines: 8,
+        bytes: 29,
+        unreadable: 0,
+        hidden: 0,
+        children: Vec::new(),
+        more: None,
+    });
+    assert_eq!(
+        directory(&mixed(), 120, &mut budget(empty.len() - 1)),
+        Admitted::Skipped
+    );
+}
+
+#[test]
+fn cut_admits_the_line_without_the_more_key() {
+    let mut budget = budget(MIXED.len() - 1);
+    let Admitted::Cut(line) = directory(&mixed(), 120, &mut budget) else {
+        unreachable!("one byte short of the whole object cuts it");
+    };
+    assert!(line.ends_with("],\"more\":1}\n"), "{line}");
+    let admitted = line.len() - r#","more":1"#.len();
+    assert!(budget.admit(MIXED.len() - 1 - admitted));
+    assert!(!budget.admit(1));
+    let object: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(object["children"].as_array().unwrap().len(), 3);
+    assert_eq!(object["more"], 1);
+}

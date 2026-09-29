@@ -1,6 +1,6 @@
 //! Summary mode: one file or directory summary per input, written to stdout or `-o FILE`.
 
-use crate::config::{Config, Input};
+use crate::config::{Config, Input, Style};
 use crate::error::Error;
 use crate::render::{self, Admitted};
 use crate::report::{self, Budget};
@@ -45,7 +45,7 @@ fn write_summaries(inputs: &[Input], config: &Config, out: &mut dyn Write) -> io
             Some(Admitted::Complete(text)) => out.write_all(text.as_bytes())?,
             Some(Admitted::Skipped) => {
                 log::debug!("{input}: summary refused by --max-output");
-                out.write_all(render::skipped(inputs.len() - i).as_bytes())?;
+                out.write_all(skipped(config.style, inputs.len() - i).as_bytes())?;
                 break;
             }
             Some(Admitted::Cut(text)) => {
@@ -53,7 +53,7 @@ fn write_summaries(inputs: &[Input], config: &Config, out: &mut dyn Write) -> io
                 out.write_all(text.as_bytes())?;
                 let rest = inputs.len() - i - 1;
                 if rest > 0 {
-                    out.write_all(render::skipped(rest).as_bytes())?;
+                    out.write_all(skipped(config.style, rest).as_bytes())?;
                 }
                 break;
             }
@@ -86,7 +86,10 @@ fn file(
     if config.if_empty && s.count.bytes() > 0 {
         return None;
     }
-    let text = render::summary(&s, config.width);
+    let text = match config.style {
+        Style::Text => render::summary(&s, config.width),
+        Style::Json => render::json::file(&s, config.width, false),
+    };
     Some(if budget.admit(text.len()) {
         Admitted::Complete(text)
     } else {
@@ -130,7 +133,17 @@ fn directory(
     if config.if_empty && listing.totals.bytes > 0 {
         return None;
     }
-    Some(render::directory(&listing, config.width, budget))
+    Some(match config.style {
+        Style::Text => render::directory(&listing, config.width, budget),
+        Style::Json => render::json::directory(&listing, config.width, budget),
+    })
+}
+
+fn skipped(style: Style, inputs: usize) -> String {
+    match style {
+        Style::Text => render::skipped(inputs),
+        Style::Json => render::json::skipped(inputs),
+    }
 }
 
 /// Reports `error` on stderr; the run goes on and ends in [`Status::InputsFailed`].

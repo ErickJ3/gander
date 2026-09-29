@@ -134,8 +134,8 @@ mod tests {
                 "stdin is a terminal; pipe data in instead",
             ),
             (
-                UsageError::NotImplemented("--json").into(),
-                "--json is not implemented yet",
+                UsageError::NotImplemented("--live").into(),
+                "--live is not implemented yet",
             ),
             (
                 Error::CreateOutput {

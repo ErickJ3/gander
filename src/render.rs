@@ -6,6 +6,8 @@ use crate::summary::Summary;
 use crate::tree::{ChildKind, Hidden, Listing, Totals};
 use std::ffi::OsStr;
 
+pub(crate) mod json;
+
 /// Renders a file summary: a header line, then the first and last samples.
 pub(crate) fn summary(s: &Summary, width: usize) -> String {
     let lines = s.count.lines();

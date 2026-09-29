@@ -1,6 +1,7 @@
 //! Unit tests for the passthrough copy loop, with readers and writers that fail on cue.
 
 use super::*;
+use crate::count::Count;
 
 /// Fails its first read with `Interrupted`, then reads from `inner`.
 struct InterruptedOnce<R> {
@@ -52,9 +53,9 @@ impl Write for FailingWriter {
 fn copies_binary_and_unterminated_input_exactly() {
     let input = b"\0\xff\r\na\r\nlast";
     let mut out = Vec::new();
-    let copied = copy(&input[..], &mut out).unwrap();
+    let copied = copy(&input[..], &mut out, Sampler::new(0)).unwrap();
     assert_eq!(out, input);
-    assert_eq!(copied, Copied::Complete(Count::of(input)));
+    assert!(matches!(copied, Copied::Complete(s) if s.count() == Count::of(input)));
     assert_eq!(Count::of(input).lines(), 3);
 }
 
@@ -62,9 +63,9 @@ fn copies_binary_and_unterminated_input_exactly() {
 fn copies_input_larger_than_the_buffer() {
     let input: Vec<u8> = (0..=255).cycle().take(5 * BUF + 7).collect();
     let mut out = Vec::new();
-    let copied = copy(&input[..], &mut out).unwrap();
+    let copied = copy(&input[..], &mut out, Sampler::new(0)).unwrap();
     assert!(out == input, "output differs from input");
-    assert_eq!(copied, Copied::Complete(Count::of(&input)));
+    assert!(matches!(copied, Copied::Complete(s) if s.count() == Count::of(&input)));
 }
 
 #[test]
@@ -74,10 +75,10 @@ fn retries_an_interrupted_read() {
         inner: &b"a\n"[..],
     };
     let mut out = Vec::new();
-    assert_eq!(
-        copy(reader, &mut out).unwrap(),
-        Copied::Complete(Count::of(b"a\n"))
-    );
+    assert!(matches!(
+        copy(reader, &mut out, Sampler::new(0)).unwrap(),
+        Copied::Complete(s) if s.count() == Count::of(b"a\n")
+    ));
     assert_eq!(out, b"a\n");
 }
 
@@ -89,10 +90,10 @@ fn broken_pipe_is_downstream_closed_with_written_counts() {
         room: BUF + 10,
         kind: io::ErrorKind::BrokenPipe,
     };
-    assert_eq!(
-        copy(&input[..], writer).unwrap(),
-        Copied::DownstreamClosed(Count::of(&input[..BUF]))
-    );
+    assert!(matches!(
+        copy(&input[..], writer, Sampler::new(0)).unwrap(),
+        Copied::DownstreamClosed(s) if s.count() == Count::of(&input[..BUF])
+    ));
 }
 
 #[test]
@@ -103,7 +104,7 @@ fn other_write_errors_are_write_errors() {
         kind: io::ErrorKind::StorageFull,
     };
     assert!(matches!(
-        copy(&b"a\n"[..], writer),
+        copy(&b"a\n"[..], writer, Sampler::new(0)),
         Err(CopyError::Write(e)) if e.kind() == io::ErrorKind::StorageFull
     ));
 }
@@ -111,7 +112,26 @@ fn other_write_errors_are_write_errors() {
 #[test]
 fn read_errors_are_read_errors() {
     assert!(matches!(
-        copy(FailingReader, Vec::new()),
+        copy(FailingReader, Vec::new(), Sampler::new(0)),
         Err(CopyError::Read(e)) if e.to_string() == "disk gone"
     ));
+}
+
+#[test]
+fn samples_cover_only_written_chunks() {
+    let mut input = b"first\n".repeat(BUF / 6);
+    input.extend_from_slice(&b"never\n".repeat(BUF));
+    let writer = FailingWriter {
+        written: Vec::new(),
+        room: BUF,
+        kind: io::ErrorKind::BrokenPipe,
+    };
+    let Ok(Copied::DownstreamClosed(sampler)) = copy(&input[..], writer, Sampler::new(1)) else {
+        unreachable!("the writer closes after one chunk");
+    };
+    let s = sampler.finish("t".into());
+    assert_eq!(s.count, Count::of(&input[..BUF]));
+    assert_eq!(s.first, [b"first"]);
+    // The written chunk ends four bytes into the first `never` line.
+    assert_eq!(s.last, [b"neve"]);
 }

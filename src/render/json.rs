@@ -1,0 +1,193 @@
+//! Every `--json` line: one compact object per summary, with no raw control characters.
+
+use super::{Admitted, cut};
+use crate::report::Budget;
+use crate::summary::Summary;
+use crate::tree::{ChildKind, Listing};
+use serde::Serialize;
+use std::fmt::Write;
+
+/// The `schema` value of every object; it goes up only on a breaking change.
+const SCHEMA: u32 = 1;
+
+#[derive(Serialize)]
+struct File<'a> {
+    schema: u32,
+    source: &'a str,
+    kind: &'static str,
+    partial: bool,
+    lines: u64,
+    bytes: u64,
+    /// Always `null` until format detection lands.
+    format: Option<&'static str>,
+    first: Vec<String>,
+    last: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct Directory<'a> {
+    schema: u32,
+    source: &'a str,
+    kind: &'static str,
+    partial: bool,
+    files: u64,
+    lines: u64,
+    bytes: u64,
+    unreadable: u64,
+    hidden: u64,
+    children: Vec<Child>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    more: Option<usize>,
+}
+
+#[derive(Serialize)]
+struct Child {
+    name: String,
+    #[serde(flatten)]
+    kind: Kind,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum Kind {
+    Directory {
+        files: u64,
+        lines: u64,
+        bytes: u64,
+        unreadable: u64,
+    },
+    File {
+        lines: u64,
+        bytes: u64,
+        hint: Option<String>,
+    },
+    Binary {
+        bytes: u64,
+    },
+    Unreadable,
+}
+
+#[derive(Serialize)]
+struct Skipped {
+    schema: u32,
+    skipped: usize,
+}
+
+/// Renders the file object for a file, stdin, or passthrough summary; `partial` marks a
+/// passthrough cut short by a closed stdout.
+pub(crate) fn file(s: &Summary, width: usize, partial: bool) -> String {
+    let samples = |lines: &[Vec<u8>]| -> Vec<String> {
+        lines
+            .iter()
+            .map(|l| cut(String::from_utf8_lossy(l).into_owned(), width))
+            .collect()
+    };
+    to_line(&File {
+        schema: SCHEMA,
+        source: &s.source,
+        kind: "file",
+        partial,
+        lines: s.count.lines(),
+        bytes: s.count.bytes(),
+        format: None,
+        first: samples(&s.first),
+        last: samples(&s.last),
+    })
+}
+
+/// Renders the line written in place of `inputs` objects that exceed `--max-output`.
+pub(crate) fn skipped(inputs: usize) -> String {
+    to_line(&Skipped {
+        schema: SCHEMA,
+        skipped: inputs,
+    })
+}
+
+/// Renders the directory object, admitting the object without children and then each child
+/// against `budget`, so a cut object keeps the longest prefix of children that fits.
+///
+/// The `more` key of a cut object is written even though it is not admitted.
+pub(crate) fn directory(listing: &Listing, width: usize, budget: &mut Budget) -> Admitted {
+    let mut object = Directory {
+        schema: SCHEMA,
+        source: &listing.name,
+        kind: "directory",
+        partial: false,
+        files: listing.totals.files,
+        lines: listing.totals.lines,
+        bytes: listing.totals.bytes,
+        unreadable: listing.totals.unreadable,
+        hidden: listing.hidden,
+        children: Vec::new(),
+        more: None,
+    };
+    if !budget.admit(to_line(&object).len()) {
+        return Admitted::Skipped;
+    }
+    for (i, child) in listing.children.iter().enumerate() {
+        let child = Child {
+            name: String::from_utf8_lossy(child.name.as_encoded_bytes()).into_owned(),
+            kind: kind(&child.kind, width),
+        };
+        let comma = usize::from(i > 0);
+        if !budget.admit(compact(&child).len() + comma) {
+            object.more = Some(listing.children.len() - i);
+            return Admitted::Cut(to_line(&object));
+        }
+        object.children.push(child);
+    }
+    Admitted::Complete(to_line(&object))
+}
+
+fn kind(kind: &ChildKind, width: usize) -> Kind {
+    match kind {
+        ChildKind::Dir(t) => Kind::Directory {
+            files: t.files,
+            lines: t.lines,
+            bytes: t.bytes,
+            unreadable: t.unreadable,
+        },
+        ChildKind::Text { count, hint } => Kind::File {
+            lines: count.lines(),
+            bytes: count.bytes(),
+            hint: hint
+                .as_deref()
+                .map(|h| cut(String::from_utf8_lossy(h).into_owned(), width)),
+        },
+        ChildKind::Binary { bytes } => Kind::Binary { bytes: *bytes },
+        ChildKind::Unreadable => Kind::Unreadable,
+    }
+}
+
+/// Returns `value` as one line of compact JSON ending in `\n`.
+fn to_line(value: &impl Serialize) -> String {
+    let mut line = compact(value);
+    line.push('\n');
+    line
+}
+
+/// Returns `value` as compact JSON with every control character escaped.
+///
+/// `serde_json` leaves DEL and the C1 range raw, and C1 holds CSI (U+009B). Compact output
+/// holds only ASCII punctuation, digits and literals outside strings, so any control character
+/// left is inside a string, where `\uXXXX` is a valid escape.
+fn compact(value: &impl Serialize) -> String {
+    #[expect(
+        clippy::expect_used,
+        reason = "cannot fail: the view structs derive Serialize over strings, integers, Option and Vec"
+    )]
+    let json = serde_json::to_string(value)
+        .expect("derived Serialize with string keys never fails to serialize");
+    let mut out = String::with_capacity(json.len());
+    for c in json.chars() {
+        if c.is_control() {
+            _ = write!(out, "\\u{:04x}", u32::from(c));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests;

@@ -143,13 +143,47 @@ fn dirs_first_then_size_descending_then_name() {
     );
 }
 
+fn hidden(name: &str, dir: bool) -> Hidden {
+    Hidden {
+        name: name.into(),
+        dir,
+    }
+}
+
 #[test]
 fn hidden_count_reaches_the_listing() {
     let mut tree = Tree::new("h".into());
     tree.record(Path::new("a.txt"), &file(b"a\n"));
-    assert_eq!(Tree::new("n".into()).into_sorted().hidden, 0);
-    tree.hide(3);
+    let empty = Tree::new("n".into()).into_sorted();
+    assert_eq!((empty.hidden, empty.hidden_names), (0, vec![]));
+    tree.hide(3, vec![hidden(".env", false)]);
     let listing = tree.into_sorted();
     assert_eq!(listing.hidden, 3);
+    assert_eq!(listing.hidden_names, [hidden(".env", false)]);
     assert_eq!(listing.totals, totals(1, 1, 2, 0));
+}
+
+#[test]
+fn hidden_names_sort_dotless_first_then_by_bytes() {
+    let mut tree = Tree::new("h".into());
+    tree.hide(
+        5,
+        vec![
+            hidden(".git", true),
+            hidden("target", true),
+            hidden(".env", false),
+            hidden("TASKS.md", false),
+            hidden("CLAUDE.local.md", false),
+        ],
+    );
+    assert_eq!(
+        tree.into_sorted().hidden_names,
+        [
+            hidden("CLAUDE.local.md", false),
+            hidden("TASKS.md", false),
+            hidden("target", true),
+            hidden(".env", false),
+            hidden(".git", true),
+        ]
+    );
 }

@@ -1,7 +1,9 @@
 //! Walking a directory argument and reading each file it counts.
 
-use crate::tree::{self, Tree};
+use crate::tree::{self, Hidden, Tree};
 use ignore::WalkBuilder;
+use std::collections::HashMap;
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -17,13 +19,19 @@ pub(crate) struct Walked {
 /// file nor a directory, and reads each file once.
 ///
 /// Skipped entries are counted as listed minus yielded: the walker never reports what it
-/// ignores, and a skipped directory is never listed, so nothing below it counts.
+/// ignores, and a skipped directory is never listed, so nothing below it counts. The skipped
+/// direct children are the root entries left after removing each one the walker yields.
 ///
 /// # Errors
 ///
 /// Returns the error from listing `root` itself. Failures below it are recorded in the tree.
 pub(crate) fn walk(root: &Path) -> io::Result<Walked> {
-    let mut listed = fs::read_dir(root)?.flatten().count();
+    // `DirEntry::file_type` does not follow symlinks, so a link to a directory gets no `/`.
+    let mut unyielded: HashMap<OsString, bool> = fs::read_dir(root)?
+        .flatten()
+        .map(|e| (e.file_name(), e.file_type().is_ok_and(|t| t.is_dir())))
+        .collect();
+    let mut listed = unyielded.len();
     let mut yielded = 0;
     let mut walked = Walked {
         tree: Tree::new(root.display().to_string()),
@@ -42,6 +50,9 @@ pub(crate) fn walk(root: &Path) -> io::Result<Walked> {
             continue;
         }
         yielded += 1;
+        if entry.depth() == 1 {
+            unyielded.remove(entry.file_name());
+        }
         let Some(kind) = entry.file_type() else {
             continue;
         };
@@ -62,7 +73,12 @@ pub(crate) fn walk(root: &Path) -> io::Result<Walked> {
             );
         }
     }
-    walked.tree.hide(listed.saturating_sub(yielded) as u64);
+    walked.tree.hide(
+        listed.saturating_sub(yielded) as u64,
+        unyielded
+            .into_iter()
+            .map(|(name, dir)| Hidden { name, dir }),
+    );
     Ok(walked)
 }
 

@@ -101,10 +101,10 @@ fn larger_first_within_each_group() {
     assert_eq!(names, ["large/", "small/", "b.txt", "a.txt", "c.txt"]);
 }
 
-#[test]
-fn gitignored_and_hidden_entries_are_skipped() {
+/// A git repository whose `.gitignore` skips `target` and `*.log`, with a hidden directory.
+fn gitignored(name: &str) -> PathBuf {
     let r = dir_with(
-        "dir-gitignore",
+        name,
         &[
             (".gitignore", b"target\n*.log\n"),
             ("src/a.rs", b"a\n"),
@@ -114,14 +114,42 @@ fn gitignored_and_hidden_entries_are_skipped() {
         ],
     );
     fs::create_dir(r.join(".git")).unwrap();
+    r
+}
+
+#[test]
+fn gitignored_and_hidden_entries_are_skipped() {
+    let r = gitignored("dir-gitignore");
     let out = gander(&[arg(&r)], b"");
     assert_eq!(
         text(&out.stdout),
         format!(
-            "{}/ · 1 file · 1 line · 2 B\n  src/  1 file · 1 line · 2 B\n  … 5 ignored entries hidden\n",
+            "{}/ · 1 file · 1 line · 2 B\n  src/  1 file · 1 line · 2 B\n  … 5 hidden: target/  .git/  .gitignore  .hidden/  +1\n",
             arg(&r)
         )
     );
+}
+
+#[test]
+fn names_that_do_not_fit_the_width_are_counted() {
+    let r = gitignored("dir-gitignore-width");
+    let out = gander(&["--width", "30", arg(&r)], b"");
+    assert!(out.status.success());
+    assert_eq!(
+        text(&out.stdout).lines().last(),
+        Some("  … 5 hidden: target/  +4")
+    );
+}
+
+#[test]
+fn only_nested_entries_say_below() {
+    let n = dir_with(
+        "dir-nested-hidden",
+        &[("a.txt", b"a\n"), ("sub/.env", b"e\n")],
+    );
+    let out = gander(&[arg(&n)], b"");
+    assert!(out.status.success());
+    assert_eq!(text(&out.stdout).lines().last(), Some("  … 1 hidden below"));
 }
 
 #[test]
@@ -148,7 +176,7 @@ fn globally_ignored_file_prints_the_footer() {
     assert_eq!(
         text(&out.stdout),
         format!(
-            "{}/ · 1 file · 1 line · 2 B\n  a.txt  1 line · 2 B · a\n  … 2 ignored entries hidden\n",
+            "{}/ · 1 file · 1 line · 2 B\n  a.txt  1 line · 2 B · a\n  … 2 hidden: TASKS.md  .git/\n",
             arg(&g)
         )
     );
@@ -172,7 +200,7 @@ fn one_hidden_entry() {
     let out = gander(&[arg(&h)], b"");
     assert!(out.status.success());
     assert!(
-        text(&out.stdout).ends_with("\n  … 1 ignored entry hidden\n"),
+        text(&out.stdout).ends_with("\n  … 1 hidden: .env\n"),
         "{}",
         text(&out.stdout)
     );
@@ -277,7 +305,7 @@ fn footer_follows_the_more_line() {
     let (children, more) = cut_counts(stdout, &d);
     assert_eq!(children + more, 1000);
     assert!(
-        stdout.ends_with(" more (--max-output)\n  … 1 ignored entry hidden\n"),
+        stdout.ends_with(" more (--max-output)\n  … 1 hidden: .env\n"),
         "{stdout:?}"
     );
 }
@@ -297,7 +325,7 @@ fn footer_that_overflows_the_budget_is_still_written() {
     assert!(out.status.success());
     assert_eq!(
         text(&out.stdout),
-        format!("{header}{child}  … 1 ignored entry hidden\n… skipped 1 input (--max-output)\n")
+        format!("{header}{child}  … 1 hidden: .env\n… skipped 1 input (--max-output)\n")
     );
 }
 
@@ -381,6 +409,19 @@ mod unix {
                 "{}/ · 1 file · 1 line · 2 B\n  a.txt  1 line · 2 B · a\n",
                 arg(&l)
             )
+        );
+    }
+
+    #[test]
+    fn hidden_symlink_to_a_directory_is_named_without_a_slash() {
+        let other = dir_with("dir-hidden-link-target", &[("o", b"o\n")]);
+        let l = dir_with("dir-hidden-link", &[("a.txt", b"a\n")]);
+        symlink(&other, l.join(".link")).unwrap();
+        let out = gander(&[arg(&l)], b"");
+        assert!(out.status.success());
+        assert_eq!(
+            text(&out.stdout).lines().last(),
+            Some("  … 1 hidden: .link")
         );
     }
 

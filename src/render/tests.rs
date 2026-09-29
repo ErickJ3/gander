@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::summary::scan;
-use crate::tree::{self, Tree};
+use crate::tree::{self, Hidden, Tree};
 use std::num::NonZeroUsize;
 use std::path::Path;
 
@@ -138,57 +138,131 @@ fn children_cut_with_more_notice() {
     assert!(!budget.admit(1));
 }
 
-fn hiding(hidden: u64) -> Listing {
+fn hidden(name: &str, dir: bool) -> Hidden {
+    Hidden {
+        name: name.into(),
+        dir,
+    }
+}
+
+fn hiding(n: u64, names: &[Hidden]) -> Listing {
     let mut g = listing("g", &[("a.txt", b"a\n")]);
-    g.hidden = hidden;
+    g.hidden = n;
+    g.hidden_names = names.to_vec();
     g
+}
+
+fn footer(n: u64, names: &[Hidden], width: usize) -> String {
+    let text = unlimited(&hiding(n, names), width);
+    text.lines().last().unwrap_or_default().to_owned()
+}
+
+/// The skipped direct children of the `r` fixture in `tests/it/directory.rs`.
+fn r_names() -> [Hidden; 4] {
+    [
+        hidden("target", true),
+        hidden(".git", true),
+        hidden(".gitignore", false),
+        hidden(".hidden", true),
+    ]
 }
 
 #[test]
 fn footer_after_children() {
+    let names = [hidden("TASKS.md", false), hidden(".git", true)];
     assert_eq!(
-        unlimited(&hiding(2), 120),
+        unlimited(&hiding(2, &names), 120),
         "g/ · 1 file · 1 line · 2 B\n\
          \x20 a.txt  1 line · 2 B · a\n\
-         \x20 … 2 ignored entries hidden\n"
+         \x20 … 2 hidden: TASKS.md  .git/\n"
     );
 }
 
 #[test]
-fn singular_footer() {
-    assert!(unlimited(&hiding(1), 120).ends_with("\n  … 1 ignored entry hidden\n"));
+fn one_named_entry() {
+    assert_eq!(
+        footer(1, &[hidden(".env", false)], 120),
+        "  … 1 hidden: .env"
+    );
 }
 
 #[test]
 fn grouped_footer_count() {
-    assert!(unlimited(&hiding(1234), 120).ends_with("\n  … 1,234 ignored entries hidden\n"));
+    assert_eq!(
+        footer(1234, &[hidden(".env", false)], 120),
+        "  … 1,234 hidden: .env  +1,233"
+    );
 }
 
 #[test]
 fn no_footer_when_nothing_hidden() {
     assert_eq!(
-        unlimited(&hiding(0), 120),
+        unlimited(&hiding(0, &[]), 120),
         "g/ · 1 file · 1 line · 2 B\n  a.txt  1 line · 2 B · a\n"
     );
 }
 
 #[test]
-fn footer_cut_to_width() {
-    let text = unlimited(&hiding(2), 12);
-    assert_eq!(text.lines().last(), Some("  … 2 ignor…"));
+fn unnamed_entries_end_with_plus_k() {
+    assert_eq!(
+        footer(5, &r_names(), 120),
+        "  … 5 hidden: target/  .git/  .gitignore  .hidden/  +1"
+    );
+}
+
+#[test]
+fn no_plus_k_when_every_entry_named() {
+    assert_eq!(
+        footer(4, &r_names(), 120),
+        "  … 4 hidden: target/  .git/  .gitignore  .hidden/"
+    );
+}
+
+#[test]
+fn only_nested_entries_say_below() {
+    assert_eq!(footer(1, &[], 120), "  … 1 hidden below");
+}
+
+#[test]
+fn below_cut_to_width() {
+    assert_eq!(footer(1, &[], 12), "  … 1 hidde…");
+}
+
+#[test]
+fn names_escaped_and_dirs_get_a_slash() {
+    let names = [hidden("a\x1b", false), hidden("d\n", true)];
+    assert_eq!(footer(2, &names, 120), "  … 2 hidden: a\\u{1b}  d\\n/");
+}
+
+#[test]
+fn names_that_do_not_fit_are_counted_in_k() {
+    assert_eq!(footer(5, &r_names(), 30), "  … 5 hidden: target/  +4");
+}
+
+#[test]
+fn shorter_later_name_does_not_jump_ahead() {
+    let names = [hidden("long-name-here", false), hidden(".e", false)];
+    assert_eq!(footer(3, &names, 25), "  … 3 hidden: +3");
+}
+
+#[test]
+fn footer_cut_when_no_name_fits() {
+    let names = [hidden("TASKS.md", false), hidden(".git", true)];
+    assert_eq!(footer(2, &names, 12), "  … 2 hidde…");
 }
 
 #[test]
 fn footer_follows_the_more_line() {
     let mut d = listing("d", &[("f0", b"x"), ("f1", b"x"), ("f2", b"x")]);
     d.hidden = 1;
+    d.hidden_names = vec![hidden(".env", false)];
     let header = "d/ · 3 files · 3 lines · 3 B\n";
     let child = "  f0  1 line · 1 B · x\n";
     let mut budget = Budget::new(NonZeroUsize::new(header.len() + child.len()));
     assert_eq!(
         directory(&d, 120, &mut budget),
         Admitted::Cut(format!(
-            "{header}{child}  … +2 more (--max-output)\n  … 1 ignored entry hidden\n"
+            "{header}{child}  … +2 more (--max-output)\n  … 1 hidden: .env\n"
         ))
     );
 }
@@ -199,8 +273,8 @@ fn overflowing_footer_is_written_and_cuts() {
     let child = "  a.txt  1 line · 2 B · a\n";
     let mut budget = Budget::new(NonZeroUsize::new(header.len() + child.len()));
     assert_eq!(
-        directory(&hiding(1), 120, &mut budget),
-        Admitted::Cut(format!("{header}{child}  … 1 ignored entry hidden\n"))
+        directory(&hiding(1, &[hidden(".env", false)]), 120, &mut budget),
+        Admitted::Cut(format!("{header}{child}  … 1 hidden: .env\n"))
     );
     assert!(!budget.admit(1));
 }

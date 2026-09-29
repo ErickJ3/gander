@@ -91,6 +91,7 @@ fn file(
     }
     let text = match config.style {
         Style::Text => gander_render::summary(&s, config.width),
+        Style::Totals => gander_render::header(&s),
         Style::Json => gander_render::json::file(&s, config.width, false),
     };
     Some(if budget.admit(text.len()) {
@@ -139,13 +140,14 @@ fn directory(
     let glob = config.query.selection.as_ref().map(Selection::patterns);
     Some(match config.style {
         Style::Text => gander_render::directory(&listing, glob, config.width, budget),
+        Style::Totals => gander_render::directory_header(&listing, glob, config.width, budget),
         Style::Json => gander_render::json::directory(&listing, glob, config.width, budget),
     })
 }
 
 fn skipped(style: Style, inputs: usize) -> String {
     match style {
-        Style::Text => gander_render::skipped(inputs),
+        Style::Text | Style::Totals => gander_render::skipped(inputs),
         Style::Json => gander_render::json::skipped(inputs),
     }
 }
@@ -157,6 +159,11 @@ fn fail(error: &Error, status: &mut Status) {
 }
 
 fn scan(input: &Input, config: &Config) -> io::Result<Summary> {
+    // The header alone shows no samples.
+    let samples = match config.style {
+        Style::Totals => 0,
+        Style::Text | Style::Json => config.samples,
+    };
     match input {
         Input::Stdin => {
             let source = config.label.as_deref().unwrap_or("stdin");
@@ -164,22 +171,18 @@ fn scan(input: &Input, config: &Config) -> io::Result<Summary> {
                 return gander_summary::scan(
                     source.to_owned(),
                     io::stdin().lock(),
-                    config.samples,
+                    samples,
                     config.detect,
                 );
             };
             let mut reader = live::spawn(live, source, config.width)?;
-            let scanned = gander_summary::scan(
-                source.to_owned(),
-                &mut reader,
-                config.samples,
-                config.detect,
-            );
+            let scanned =
+                gander_summary::scan(source.to_owned(), &mut reader, samples, config.detect);
             reader.finish();
             scanned
         }
         Input::Path(path) => File::open(path).and_then(|f| {
-            gander_summary::scan(path.display().to_string(), f, config.samples, config.detect)
+            gander_summary::scan(path.display().to_string(), f, samples, config.detect)
         }),
     }
 }

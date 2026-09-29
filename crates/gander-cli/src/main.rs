@@ -59,7 +59,13 @@ fn summarize(cli: Cli) -> Result<Status, Error> {
         if_empty: cli.if_empty,
         detect: !cli.no_detect,
         output: cli.output,
-        style: if cli.json { Style::Json } else { Style::Text },
+        style: if cli.json {
+            Style::Json
+        } else if cli.totals {
+            Style::Totals
+        } else {
+            Style::Text
+        },
         query: Query {
             selection,
             top: cli.top,

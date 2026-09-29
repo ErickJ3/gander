@@ -56,6 +56,14 @@ impl ChildKind {
             Self::Unreadable => 0,
         }
     }
+
+    pub(crate) fn lines(&self) -> u64 {
+        match self {
+            Self::Dir(totals) => totals.lines,
+            Self::Text { count, .. } => count.lines(),
+            Self::Binary { .. } | Self::Unreadable => 0,
+        }
+    }
 }
 
 /// An entry in a directory summary's body: a direct child, or a selected file in a query.

@@ -14,3 +14,4 @@ mod live;
 mod passthrough;
 mod query;
 mod summarize;
+mod totals;

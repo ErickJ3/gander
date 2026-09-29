@@ -41,6 +41,8 @@ fn block_is_ascii_and_names_the_rules() {
         "hidden",
         "--glob",
         "--top",
+        "gander -s",
+        "most lines",
     ] {
         assert!(BLOCK.contains(word), "{word} missing from BLOCK");
     }

@@ -1,4 +1,4 @@
-//! Unit tests for the largest-files ranking and the grouping of selected files.
+//! Unit tests for the file ranking and the grouping of selected files.
 
 use super::*;
 use gander_count::Count;
@@ -7,6 +7,15 @@ fn text(bytes: u64) -> ChildKind {
     let content = vec![b'x'; usize::try_from(bytes).unwrap()];
     ChildKind::Text {
         count: Count::of(&content),
+        hint: None,
+    }
+}
+
+/// Returns a text file of `lines` lines, each `width` bytes with its `\n`.
+fn lines(lines: usize, width: usize) -> ChildKind {
+    let line = [vec![b'x'; width - 1], vec![b'\n']].concat();
+    ChildKind::Text {
+        count: Count::of(&line.repeat(lines)),
         hint: None,
     }
 }
@@ -78,12 +87,25 @@ fn fewer_than_k_keeps_all() {
 }
 
 #[test]
-fn binary_files_ranked_by_bytes() {
-    let mut fold = Fold::new(NonZeroUsize::new(2));
+fn lines_outrank_bytes() {
+    let mut fold = Fold::new(NonZeroUsize::new(1));
+    fold.record(Path::new("long"), lines(100, 2), delta(200));
+    fold.record(Path::new("wide"), lines(2, 501), delta(1002));
+    assert_eq!(file_names(&fold.into_body(2)), ["long"]);
+}
+
+#[test]
+fn binary_files_rank_after_text_then_by_bytes() {
+    let mut fold = Fold::new(NonZeroUsize::new(3));
     fold.record(Path::new("t"), text(3), delta(3));
     fold.record(Path::new("x.png"), ChildKind::Binary { bytes: 9 }, delta(9));
+    fold.record(
+        Path::new("y.png"),
+        ChildKind::Binary { bytes: 20 },
+        delta(20),
+    );
     fold.record(Path::new("s"), text(1), delta(1));
-    assert_eq!(file_names(&fold.into_body(3)), ["x.png", "t"]);
+    assert_eq!(file_names(&fold.into_body(4)), ["t", "s", "y.png"]);
 }
 
 #[test]

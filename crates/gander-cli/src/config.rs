@@ -63,6 +63,8 @@ impl Live {
 pub enum Style {
     /// Plain text for people.
     Text,
+    /// Plain text, the header line of each summary only.
+    Totals,
     /// One JSON object per input per line, for scripts.
     Json,
 }

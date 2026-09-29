@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::helpers::{BIN, arg, command, dir_with, gander, scratch, scratch_dir, text};
+use crate::helpers::{BIN, arg, command, dir_with, gander, mixed, scratch, scratch_dir, text};
 
 /// Creates a fresh directory `name` holding `n` one-line files.
 fn big(name: &str, n: usize) -> PathBuf {
@@ -12,18 +12,6 @@ fn big(name: &str, n: usize) -> PathBuf {
         fs::write(root.join(format!("file-{i:04}.txt")), b"line\n").unwrap();
     }
     root
-}
-
-fn mixed(name: &str) -> PathBuf {
-    dir_with(
-        name,
-        &[
-            ("sub/a.rs", b"//! alpha\n"),
-            ("sub/b.rs", b"b\nb\n"),
-            ("x.txt", b"\n\n  hello\n"),
-            ("y.bin", b"\0\x01"),
-        ],
-    )
 }
 
 #[test]

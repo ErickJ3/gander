@@ -73,6 +73,44 @@ fn scan_keeps_only_the_head() {
     assert!(!is_binary(&s.head));
 }
 
+fn failing_after(head: &[u8]) -> impl Read + '_ {
+    head.chain(Failing)
+}
+
+struct Failing;
+
+impl Read for Failing {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Err(io::Error::other("read past the head"))
+    }
+}
+
+#[test]
+fn sized_binary_scan_stops_after_the_head() {
+    let head = [0; WINDOW];
+    let s = scan_sized(failing_after(&head), || Some(1 << 30)).unwrap();
+    let mut tree = Tree::new("d".into());
+    tree.record(Path::new("y.bin"), &s);
+    assert_eq!(
+        child(&tree.into_listing(), "y.bin"),
+        ChildKind::Binary { bytes: 1 << 30 }
+    );
+}
+
+#[test]
+fn size_below_the_bytes_read_is_not_trusted() {
+    let input = [0; WINDOW + 1];
+    let s = scan_sized(&input[..], || Some(0)).unwrap();
+    assert_eq!(s.bytes, input.len() as u64);
+    assert!(scan_sized(failing_after(&input), || Some(0)).is_err());
+}
+
+#[test]
+fn sized_text_scan_reads_to_the_end() {
+    let head = [b'a'; WINDOW];
+    assert!(scan_sized(failing_after(&head), || Some(1 << 30)).is_err());
+}
+
 #[test]
 fn record_adds_to_root_and_direct_child() {
     let mut tree = Tree::new("d".into());

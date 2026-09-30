@@ -18,6 +18,8 @@ const BUF: usize = 64 * 1024;
 pub struct Scanned {
     count: Count,
     head: Vec<u8>,
+    /// The whole file's size, above `count.bytes()` when a binary head ended the read early.
+    bytes: u64,
 }
 
 /// Reads `r` to the end, counting lines and bytes and keeping the first [`WINDOW`] bytes.
@@ -25,7 +27,19 @@ pub struct Scanned {
 /// # Errors
 ///
 /// Returns the first read error other than [`io::ErrorKind::Interrupted`].
-pub fn scan(mut r: impl Read) -> io::Result<Scanned> {
+pub fn scan(r: impl Read) -> io::Result<Scanned> {
+    scan_sized(r, || None)
+}
+
+/// Reads like [`scan`], but stops once the head is binary when `size`, the length the file
+/// system reports, covers what was read: a binary file's lines never count, so reading the
+/// rest only costs time. A smaller `size`, such as the 0 of a `/proc` file, is not trusted.
+/// `size` runs only for a binary head, so text files cost no `stat`.
+pub(crate) fn scan_sized(
+    mut r: impl Read,
+    size: impl FnOnce() -> Option<u64>,
+) -> io::Result<Scanned> {
+    let mut size = Some(size);
     let mut buf = vec![0; BUF];
     let mut head = Vec::new();
     let mut count = Count::default();
@@ -40,9 +54,24 @@ pub fn scan(mut r: impl Read) -> io::Result<Scanned> {
         count.feed(chunk);
         if head.len() < WINDOW {
             head.extend_from_slice(&chunk[..k.min(WINDOW - head.len())]);
+            if head.len() == WINDOW
+                && is_binary(&head)
+                && let Some(size) = size.take().and_then(|size| size())
+                && size >= count.bytes()
+            {
+                return Ok(Scanned {
+                    count,
+                    head,
+                    bytes: size,
+                });
+            }
         }
     }
-    Ok(Scanned { count, head })
+    Ok(Scanned {
+        bytes: count.bytes(),
+        count,
+        head,
+    })
 }
 
 /// A directory being walked: totals for the whole tree, folded into its direct children as
@@ -95,14 +124,12 @@ impl Tree {
         let delta = Totals {
             files: 1,
             lines: if binary { 0 } else { file.count.lines() },
-            bytes: file.count.bytes(),
+            bytes: file.bytes,
             unreadable: 0,
         };
         self.totals += delta;
         let kind = if binary {
-            ChildKind::Binary {
-                bytes: file.count.bytes(),
-            }
+            ChildKind::Binary { bytes: file.bytes }
         } else {
             ChildKind::Text {
                 count: file.count,

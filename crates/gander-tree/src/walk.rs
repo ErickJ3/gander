@@ -2,25 +2,31 @@
 
 use crate::listing::Hidden;
 use crate::query::{Fold, Query};
-use crate::tree::{self, Tree};
-use ignore::WalkBuilder;
+use crate::tree::{self, Scanned, Tree};
+use ignore::{DirEntry, WalkBuilder, WalkState};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, SyncSender};
+use std::thread;
 
-/// A walked directory plus the first entry inside it that could not be read.
+/// A walked directory plus the first entry inside it, by path, that could not be read.
 #[derive(Debug)]
 pub struct Walked {
     /// Everything read, with failures below the root recorded.
     pub tree: Tree,
-    /// The first entry that could not be read, and why.
+    /// The entry with the smallest path among those that could not be read, and why.
     pub first_failure: Option<(PathBuf, io::Error)>,
 }
 
 /// Walks `root`, skipping ignored and hidden entries and anything that is neither a regular
 /// file nor a directory, and reads each file `query` selects once.
+///
+/// Entries are listed and read on the walker's threads and folded here as they arrive. Every
+/// fold is independent of arrival order, and the walker reports a directory and the failure
+/// to list it from the same thread, in that order.
 ///
 /// Skipped entries are counted as listed minus yielded: the walker never reports what it
 /// ignores, and a skipped directory is never listed, so nothing below it counts. The skipped
@@ -47,47 +53,36 @@ pub fn walk(root: &Path, query: &Query) -> io::Result<Walked> {
         },
         first_failure: None,
     };
-    for entry in WalkBuilder::new(root).build() {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(error) => {
-                let path = error_path(&error).unwrap_or(root).to_path_buf();
-                walked.fail(root, &path, into_io_error(error));
-                continue;
-            }
-        };
-        if entry.depth() == 0 {
-            continue;
-        }
-        yielded += 1;
-        if entry.depth() == 1 {
-            unyielded.remove(entry.file_name());
-        }
-        let Some(kind) = entry.file_type() else {
-            continue;
-        };
-        let path = relative(root, entry.path());
-        if kind.is_dir() {
-            walked.tree.record_dir(path);
-            // A listing that fails here is reported by the walker as its own error.
-            listed += fs::read_dir(entry.path()).map_or(0, |dir| dir.flatten().count());
-        } else if kind.is_file() {
-            if let Some(selection) = &query.selection
-                && !selection.selects(path)
+    // Bounded, so a slow fold holds at most this many file heads in memory.
+    let (tx, rx) = mpsc::sync_channel(1024);
+    thread::scope(|scope| {
+        scope.spawn(move || produce(root, query, &tx));
+        for event in rx {
+            let (path, depth, found) = match event {
+                Event::Error(error) => {
+                    let path = error_path(&error).unwrap_or(root).to_path_buf();
+                    walked.fail(root, &path, into_io_error(error));
+                    continue;
+                }
+                Event::Entry { path, depth, found } => (path, depth, found),
+            };
+            yielded += 1;
+            if depth == 1
+                && let Some(name) = path.file_name()
             {
-                continue;
+                unyielded.remove(name);
             }
-            match File::open(entry.path()).and_then(tree::scan) {
-                Ok(file) => walked.tree.record(path, &file),
-                Err(source) => walked.fail(root, entry.path(), source),
+            match found {
+                Found::Dir { listed: n } => {
+                    walked.tree.record_dir(relative(root, &path));
+                    listed += n;
+                }
+                Found::File(Ok(file)) => walked.tree.record(relative(root, &path), &file),
+                Found::File(Err(source)) => walked.fail(root, &path, source),
+                Found::Skipped => {}
             }
-        } else {
-            log::trace!(
-                "skipping {}: neither a regular file nor a directory",
-                entry.path().display()
-            );
         }
-    }
+    });
     walked.tree.hide(
         listed.saturating_sub(yielded) as u64,
         unyielded
@@ -97,12 +92,92 @@ pub fn walk(root: &Path, query: &Query) -> io::Result<Walked> {
     Ok(walked)
 }
 
+/// Runs the walker's threads, sending an event for each entry they list or read.
+fn produce(root: &Path, query: &Query, tx: &SyncSender<Event>) {
+    WalkBuilder::new(root).build_parallel().run(|| {
+        let tx = tx.clone();
+        Box::new(
+            move |entry| match visit(root, query, entry).map(|event| tx.send(event)) {
+                Some(Err(_)) => WalkState::Quit,
+                Some(Ok(())) | None => WalkState::Continue,
+            },
+        )
+    });
+}
+
+/// What a walker thread reports to the fold.
+enum Event {
+    Entry {
+        path: PathBuf,
+        depth: usize,
+        found: Found,
+    },
+    Error(ignore::Error),
+}
+
+/// What reading one yielded entry found.
+enum Found {
+    /// A directory holding `listed` entries, ignored and hidden ones included.
+    Dir {
+        listed: usize,
+    },
+    File(io::Result<Scanned>),
+    /// A file the query leaves out, or neither a regular file nor a directory.
+    Skipped,
+}
+
+/// Lists or reads one entry the walker yields; the root itself yields nothing.
+fn visit(root: &Path, query: &Query, entry: Result<DirEntry, ignore::Error>) -> Option<Event> {
+    let entry = match entry {
+        Ok(entry) => entry,
+        Err(error) => return Some(Event::Error(error)),
+    };
+    let depth = entry.depth();
+    if depth == 0 {
+        return None;
+    }
+    let kind = entry.file_type();
+    let found = if kind.is_some_and(|k| k.is_dir()) {
+        // A listing that fails here is reported by the walker as its own error.
+        let listed = fs::read_dir(entry.path()).map_or(0, |dir| dir.flatten().count());
+        Found::Dir { listed }
+    } else if kind.is_some_and(|k| k.is_file()) {
+        let path = relative(root, entry.path());
+        if query.selection.as_ref().is_some_and(|s| !s.selects(path)) {
+            Found::Skipped
+        } else {
+            Found::File(
+                File::open(entry.path())
+                    .and_then(|f| tree::scan_sized(&f, || f.metadata().ok().map(|m| m.len()))),
+            )
+        }
+    } else {
+        log::trace!(
+            "skipping {}: neither a regular file nor a directory",
+            entry.path().display()
+        );
+        Found::Skipped
+    };
+    Some(Event::Entry {
+        path: entry.into_path(),
+        depth,
+        found,
+    })
+}
+
 impl Walked {
+    /// Records a failure, keeping the smallest failed path as the first so the report does
+    /// not depend on thread timing.
     fn fail(&mut self, root: &Path, path: &Path, source: io::Error) {
         log::debug!("cannot read {}: {source}", path.display());
         self.tree.fail(relative(root, path));
-        self.first_failure
-            .get_or_insert_with(|| (path.to_path_buf(), source));
+        if self
+            .first_failure
+            .as_ref()
+            .is_none_or(|(first, _)| path < first)
+        {
+            self.first_failure = Some((path.to_path_buf(), source));
+        }
     }
 }
 

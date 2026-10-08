@@ -26,6 +26,12 @@ is.
 cargo install --git https://github.com/ErickJ3/gander
 ```
 
+From a local checkout:
+
+```sh
+cargo install --path crates/gander-cli --locked
+```
+
 ## Usage
 
 ### Files and directories

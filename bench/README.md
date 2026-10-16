@@ -14,9 +14,12 @@ ROUNDS=1 bench/run.sh                 # smoke test
 MODEL=claude-opus-5-5 bench/run.sh
 BENCH_WORK=/var/tmp/gb bench/run.sh   # work dir, default /tmp/gander-bench
 RULES=old.md,new.md bench/run.sh      # one more arm per rules file
+HOOK=1 bench/run.sh                   # one more arm with the reminder hook
+SYSTEM=bench/auto-mode.txt bench/run.sh  # append a file to every arm's system prompt
 ```
 
-`cd bench && python3 -m unittest` checks how Bash commands are counted.
+`cd bench && python3 -m unittest` checks how Bash commands are counted and when the hook
+reminds.
 
 Auth comes from `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` when set, else from
 `~/.claude/.credentials.json`. On macOS the login lives in the keychain, so run
@@ -33,7 +36,15 @@ Auth comes from `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` when set, else 
   `CLAUDE.md`, the same way a user installs them. Each file in `RULES` adds an arm
   named after the file, without `.md`: it gets the same `gander`, and the file's text
   appended to the target's `CLAUDE.md`. The run directory keeps a copy of each file.
-  Use it to compare rule wordings in one run.
+  Use it to compare rule wordings in one run. `HOOK=1` adds a `hook` arm: the `gander`
+  arm plus `hook.py` as a Claude Code `PreToolUse` hook on Bash, passed with `--settings`
+  so the target tree stays the same as in the other arms. For a command `explore` would
+  count, the hook adds a short reminder to use `gander` to the agent's context and lets
+  the command run. A `cat` of a file up to 200 lines gets no reminder.
+- System prompt: `SYSTEM` appends a file to every arm's system prompt. Headless
+  `claude -p` leaves out the paragraph interactive auto mode adds, which tells the agent
+  to read files with `cat` and search with `find`. `auto-mode.txt` holds that paragraph,
+  so `SYSTEM=bench/auto-mode.txt` recreates the conflict the rules face in real sessions.
 - Agent: headless `claude -p`, tools limited to Bash, Read, Grep and Glob. The prompts
   ask it not to edit, build or run tests.
 
@@ -41,7 +52,9 @@ Auth comes from `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` when set, else 
 
 Each run gets a fresh copy of the target and a clean environment: `env -i`, with `HOME`
 and `CLAUDE_CONFIG_DIR` inside the work dir. No user `CLAUDE.md`, settings, hooks,
-plugins, MCP servers, shell profile or global git excludes reach the agent.
+plugins, MCP servers, shell profile or global git excludes reach the agent. The only hook
+is the `hook` arm's own. Every arm runs with `--include-hook-events`, so its `.jsonl`
+shows what the hook returned.
 
 Claude Code also loads `CLAUDE.md` from every ancestor of its working directory, so the
 work dir has to sit outside any directory that has one. `run.sh` refuses to start

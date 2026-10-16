@@ -71,7 +71,8 @@ Compare arms within one run, not across runs.
 ## Real sessions
 
 `python3 bench/adherence.py` counts the same `shell`, `gander`, `misuse` and `explore`
-over your own Claude Code transcripts in `~/.claude/projects`, subagents included, for
-the last 30 days
-(`--days N`). It shows whether agents follow the rules outside the bench. It reads
-local files only and prints counts, never transcript content.
+over your own Claude Code transcripts in `~/.claude/projects`, subagents included, from
+30 days ago (`--since YYYY-MM-DD` to start on another day, for example the day the rules
+were installed). It also counts `cat` reading a file, the part of `explore` that is not
+listing. It shows whether agents follow the rules outside the bench. It reads local files
+only and prints counts, never transcript content.

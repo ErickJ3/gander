@@ -13,9 +13,11 @@ GANDER = re.compile(r"(?:^|[|;&(\n])\s*" + PREFIX + r"(?:\S*/)?gander(?![\w./-])
 PIPED_TO_HEAD = r"(?:[^;&|\n]|[<>]&|&>|\|(?!\|))*?\|\s*(?:head|tail)\b"
 MISUSE = re.compile(GANDER.pattern + PIPED_TO_HEAD)
 # A pipe sink like `| wc -l` or `| cat` reads command output, it does not explore.
-EXPLORE = re.compile(
-    r"(?:^|[;&(\n])\s*" + PREFIX + r"(?:ls|find|tree|du|wc|file|cat(?!\s*(?:<<|>)))(?![\w.-])"
-)
+COMMAND_POSITION = r"(?:^|[;&(\n])\s*" + PREFIX
+CAT_READ = r"cat(?!\s*(?:<<|>))"
+WORD_END = r"(?![\w.-])"
+EXPLORE = re.compile(COMMAND_POSITION + r"(?:ls|find|tree|du|wc|file|" + CAT_READ + ")" + WORD_END)
+CAT = re.compile(COMMAND_POSITION + CAT_READ + WORD_END)
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1.*?\n.*?^\s*\2$", re.S | re.M)
 METRICS = [
     "secs", "cost", "input", "output", "calls", "tool_kb", "shell", "gander", "misuse", "explore",
@@ -59,6 +61,7 @@ def command_counts(commands):
         "gander": sum(len(GANDER.findall(cmd)) for cmd in commands),
         "misuse": sum(len(MISUSE.findall(cmd)) for cmd in commands),
         "explore": sum(len(EXPLORE.findall(cmd)) for cmd in commands),
+        "cat": sum(len(CAT.findall(cmd)) for cmd in commands),
     }
 
 

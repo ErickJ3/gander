@@ -205,7 +205,8 @@ for agents. Samples are real lines from your data, so whatever `gander` prints
 goes to the model provider.
 
 [`bench/`](bench/README.md) measures what the rules change for an agent (time, cost,
-tokens, accuracy) on a pinned public repo, so you can reproduce the numbers.
+tokens, accuracy) on a pinned public repo, so you can reproduce the numbers, and how
+often agents use `gander` in your own sessions.
 
 ## Roadmap
 

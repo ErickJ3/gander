@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs every task in tasks/ with and without the gander rules, ROUNDS times, then
-# prints the summary. README.md explains what is isolated and why.
+# Runs every task in tasks/ with and without the gander rules, plus one arm per RULES file,
+# ROUNDS times, then prints the summary. README.md explains what is isolated and why.
 set -eo pipefail
 
 bench=$(cd "$(dirname "$0")" && pwd)
@@ -13,6 +13,23 @@ work=${BENCH_WORK:-/tmp/gander-bench}
 
 mkdir -p "$work"
 work=$(cd "$work" && pwd -P)
+
+rules=()
+arms=" control gander "
+IFS=, read -ra rule_files <<< "${RULES:-}"
+for f in "${rule_files[@]}"; do
+  if [[ ! -f $f ]]; then
+    echo "RULES: $f is not a file" >&2
+    exit 1
+  fi
+  arm=$(basename "$f" .md)
+  if [[ $arms == *" $arm "* ]]; then
+    echo "RULES: $f would share the $arm arm's name, rename it" >&2
+    exit 1
+  fi
+  arms+="$arm "
+  rules+=("$(cd "$(dirname "$f")" && pwd)/$(basename "$f")")
+done
 
 # Claude Code loads CLAUDE.md from every ancestor of its cwd, whatever HOME says.
 d=$work
@@ -66,6 +83,12 @@ fi
 
 out=$work/runs/$(date +%Y%m%d-%H%M%S)
 mkdir -p "$out"
+# Each arm reads the copy, so editing a rules file mid-run changes nothing and the run keeps
+# the wording it measured.
+for i in "${!rules[@]}"; do
+  cp "${rules[$i]}" "$out/"
+  rules[$i]=$out/$(basename "${rules[$i]}")
+done
 cat > "$out/meta.txt" << EOF
 date: $(date -u +%FT%TZ)
 claude: $("$claude" --version)
@@ -73,16 +96,19 @@ model: $model
 gander: $(git -C "$repo" describe --always --dirty)
 target: $target_url @ $target_rev
 rounds: $rounds
+rules: ${rules[*]##*/}
 EOF
 
 run() {
-  local task=$1 arm=$2 round=$3
+  local task=$1 arm=$2 round=$3 rules=$4
   local name=$task-$arm-$round
   local dir=$work/sandbox/$name path=$clean_path
   rm -rf "$dir"
   cp -a "$src" "$dir"
-  if [[ $arm == gander ]]; then
-    path=$work/bin:$path
+  if [[ $arm != control ]]; then path=$work/bin:$path; fi
+  if [[ -n $rules ]]; then
+    cat "$rules" >> "$dir/CLAUDE.md"
+  elif [[ $arm == gander ]]; then
     (cd "$dir" && "$work/bin/gander" init > /dev/null)
   fi
   (cd "$dir" && env -i "${env_keep[@]}" HOME="$home" CLAUDE_CONFIG_DIR="$home/.claude" \
@@ -95,12 +121,15 @@ run() {
   rm -rf "$dir"
 }
 
-# Both arms of a task start together so they see the same API load.
+# All arms of a task start together so they see the same API load.
 for round in $(seq "$rounds"); do
   for f in "$bench"/tasks/*.txt; do
     task=$(basename "$f" .txt)
     run "$task" control "$round" &
     run "$task" gander "$round" &
+    for r in "${rules[@]}"; do
+      run "$task" "$(basename "$r" .md)" "$round" "$r" &
+    done
   done
   wait
   echo "round $round/$rounds done" >&2

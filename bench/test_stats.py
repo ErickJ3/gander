@@ -27,6 +27,10 @@ class CommandCounts(unittest.TestCase):
         heredoc = "git commit -m \"$(cat <<'EOF'\nfind the bug\nEOF\n)\""
         self.assertEqual(self.counts(heredoc, "cat > a.txt <<EOF\nls\nEOF")["explore"], 0)
 
+    def test_cat_counts_file_reads_in_command_position(self):
+        self.assertEqual(self.counts("cat a.rs", "cd x && cat -n b.py", "ls | head")["cat"], 2)
+        self.assertEqual(self.counts("git diff | cat", "cat > a.txt <<EOF\nx\nEOF", "catalog x")["cat"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

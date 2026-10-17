@@ -68,6 +68,7 @@ impl Selection {
     }
 
     /// Returns the patterns in the order given.
+    #[must_use]
     pub fn patterns(&self) -> &[String] {
         &self.patterns
     }

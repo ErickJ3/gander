@@ -198,8 +198,8 @@ fn text_output_ignores_samples_and_width() {
 
 #[cfg(unix)]
 mod unix {
-    use crate::helpers::{BIN, binary_fixture, command, gander, scratch, text, wait_with_timeout};
-    use std::fs::{self, File, OpenOptions};
+    use crate::helpers::{BIN, binary_fixture, command, scratch, text, wait_with_timeout};
+    use std::fs::{self, File};
 
     #[test]
     fn unreadable_stdin_exits_1() {
@@ -213,8 +213,12 @@ mod unix {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn stdout_write_failure_exits_1() {
-        let full = OpenOptions::new().write(true).open("/dev/full").unwrap();
+        let full = fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
         let out = command(BIN)
             .stdin(File::open(file_with(b"a\n")).unwrap())
             .stdout(full)
@@ -225,8 +229,9 @@ mod unix {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn summary_write_failure_exits_1() {
-        let out = gander(&["-o", "/dev/full"], b"a\n");
+        let out = crate::helpers::gander(&["-o", "/dev/full"], b"a\n");
         assert_eq!(out.status.code(), Some(1));
         assert_eq!(out.stdout, b"a\n");
         assert!(text(&out.stderr).starts_with("gander: failed to write summary: "));

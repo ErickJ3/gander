@@ -194,7 +194,7 @@ fn into_io_error(error: ignore::Error) -> io::Error {
     }
     error
         .into_io_error()
-        .unwrap_or_else(|| io::Error::other("ignore error lost its I/O cause"))
+        .unwrap_or_else(|| unreachable!("io_error() was Some"))
 }
 
 fn error_path(error: &ignore::Error) -> Option<&Path> {

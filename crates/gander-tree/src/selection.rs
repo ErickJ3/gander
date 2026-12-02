@@ -120,7 +120,12 @@ pub enum GlobError {
 
 impl PartialEq for Selection {
     fn eq(&self, other: &Self) -> bool {
-        self.patterns == other.patterns
+        let Self {
+            patterns,
+            matcher: _,
+            has_includes: _,
+        } = self;
+        *patterns == other.patterns
     }
 }
 

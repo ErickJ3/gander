@@ -232,9 +232,10 @@ impl LastLine {
 
 /// Splits on `\n`, dropping a `\r` before it and the empty piece after a final `\n`.
 fn split_lines(b: &[u8]) -> impl DoubleEndedIterator<Item = &[u8]> {
+    let has_lines = !b.is_empty();
     let b = b.strip_suffix(b"\n").unwrap_or(b);
     b.split(|&c| c == b'\n')
-        .filter(move |_| !b.is_empty())
+        .filter(move |_| has_lines)
         .map(|l| l.strip_suffix(b"\r").unwrap_or(l))
 }
 
@@ -259,6 +260,7 @@ mod tests {
         assert_eq!(strs(&s.first), ["only"]);
         assert!(s.last.is_empty());
         assert!(run(b"", 1).first.is_empty());
+        assert_eq!(strs(&run(b"\n", 1).first), [""]);
     }
 
     #[test]

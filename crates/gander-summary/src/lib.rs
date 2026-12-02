@@ -127,7 +127,7 @@ impl Sampler {
         };
         let n = if format == Format::Binary { 0 } else { self.n };
         let skip = usize::from(format.header().is_some());
-        let first = split_lines(&self.head)
+        let first: Vec<Vec<u8>> = split_lines(&self.head)
             .skip(skip)
             .take(n)
             .map(<[u8]>::to_vec)
@@ -135,7 +135,7 @@ impl Sampler {
         let k = self
             .count
             .lines()
-            .saturating_sub((skip + n) as u64)
+            .saturating_sub((skip + first.len()) as u64)
             .min(n as u64) as usize;
         let mut last: Vec<Vec<u8>> = split_lines(self.tail.make_contiguous())
             .rev()
@@ -320,6 +320,22 @@ mod tests {
         let s = scan("t".into(), &input[..], 2, true).unwrap();
         assert_eq!(strs(&s.first), ["1,2", "3,4"]);
         assert!(s.last.is_empty());
+    }
+
+    #[test]
+    fn unbounded_samples_skip_the_header_and_do_not_overlap() {
+        let s = scan("t".into(), &b"a,b\n1,2\n3,4\n"[..], usize::MAX, true).unwrap();
+        assert_eq!(strs(&s.first), ["1,2", "3,4"]);
+        assert!(s.last.is_empty());
+    }
+
+    #[test]
+    fn line_longer_than_the_window_does_not_hide_the_next() {
+        let mut input = vec![b'a'; WINDOW + 1];
+        input.extend_from_slice(b"\nb\n");
+        let s = run(&input, 2);
+        assert_eq!(s.first.len(), 1);
+        assert_eq!(strs(&s.last), ["b"]);
     }
 
     #[test]

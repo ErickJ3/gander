@@ -80,11 +80,16 @@ pub(crate) fn scan_sized(
 pub struct Tree {
     name: String,
     totals: Totals,
-    children: BTreeMap<OsString, ChildKind>,
-    /// Takes every file and failure instead of `children` when a query is active.
-    fold: Option<Fold>,
+    entries: Entries,
     hidden: u64,
     hidden_names: Vec<Hidden>,
+}
+
+#[derive(Debug)]
+enum Entries {
+    Children(BTreeMap<OsString, ChildKind>),
+    /// Takes every file and failure when a query is active.
+    Fold(Fold),
 }
 
 impl Tree {
@@ -92,22 +97,22 @@ impl Tree {
     /// child.
     #[must_use]
     pub fn new(name: String) -> Self {
-        Self {
-            name,
-            totals: Totals::default(),
-            children: BTreeMap::new(),
-            fold: None,
-            hidden: 0,
-            hidden_names: Vec::new(),
-        }
+        Self::with_entries(name, Entries::Children(BTreeMap::new()))
     }
 
     /// Returns a tree whose body is the query body `fold` builds.
     #[must_use]
     pub fn with_fold(name: String, fold: Fold) -> Self {
+        Self::with_entries(name, Entries::Fold(fold))
+    }
+
+    fn with_entries(name: String, entries: Entries) -> Self {
         Self {
-            fold: Some(fold),
-            ..Self::new(name)
+            name,
+            totals: Totals::default(),
+            entries,
+            hidden: 0,
+            hidden_names: Vec::new(),
         }
     }
 
@@ -118,7 +123,8 @@ impl Tree {
         self.hidden_names.extend(direct);
     }
 
-    /// Adds the file at `path`, relative to the root, to the root and its direct child.
+    /// Adds the file at `path`, relative to the root, to the root and its direct child. With a
+    /// fold, the file goes to the fold instead.
     pub fn record(&mut self, path: &Path, file: &Scanned) {
         let binary = is_binary(&file.head);
         let delta = Totals {
@@ -136,27 +142,30 @@ impl Tree {
                 hint: hint(&file.head).map(<[u8]>::to_vec),
             }
         };
-        if let Some(fold) = &mut self.fold {
-            fold.record(path, kind, delta);
-            return;
-        }
+        let children = match &mut self.entries {
+            Entries::Fold(fold) => {
+                fold.record(path, kind, delta);
+                return;
+            }
+            Entries::Children(children) => children,
+        };
         let Some((name, nested)) = split(path) else {
             return;
         };
         if nested {
-            self.add_to_dir(name, delta);
+            add_to_dir(children, name, delta);
         } else {
-            self.children.insert(name.to_owned(), kind);
+            children.insert(name.to_owned(), kind);
         }
     }
 
     /// Adds the directory at `path`, relative to the root, so an empty one still gets a line.
+    /// Does nothing when the tree has a fold.
     pub fn record_dir(&mut self, path: &Path) {
-        if self.fold.is_some() {
-            return;
-        }
-        if let Some((name, _)) = split(path) {
-            self.add_to_dir(name, Totals::default());
+        if let Entries::Children(children) = &mut self.entries
+            && let Some((name, _)) = split(path)
+        {
+            add_to_dir(children, name, Totals::default());
         }
     }
 
@@ -167,27 +176,21 @@ impl Tree {
             ..Totals::default()
         };
         self.totals += delta;
-        if let Some(fold) = &mut self.fold {
-            fold.fail(path);
-            return;
-        }
+        let children = match &mut self.entries {
+            Entries::Fold(fold) => {
+                fold.fail(path);
+                return;
+            }
+            Entries::Children(children) => children,
+        };
         let Some((name, nested)) = split(path) else {
             return;
         };
-        match self.children.get_mut(name) {
+        match children.get_mut(name) {
             Some(ChildKind::Dir(totals)) => *totals += delta,
-            _ if nested => self.add_to_dir(name, delta),
+            _ if nested => add_to_dir(children, name, delta),
             _ => {
-                self.children.insert(name.to_owned(), ChildKind::Unreadable);
-            }
-        }
-    }
-
-    fn add_to_dir(&mut self, name: &OsStr, delta: Totals) {
-        match self.children.get_mut(name) {
-            Some(ChildKind::Dir(totals)) => *totals += delta,
-            _ => {
-                self.children.insert(name.to_owned(), ChildKind::Dir(delta));
+                children.insert(name.to_owned(), ChildKind::Unreadable);
             }
         }
     }
@@ -196,9 +199,9 @@ impl Tree {
     /// first, then files, each by size descending, ties by name.
     #[must_use]
     pub fn into_listing(self) -> Listing {
-        let body = match self.fold {
-            Some(fold) => fold.into_body(self.totals.files),
-            None => Body::Children(sorted(self.children)),
+        let body = match self.entries {
+            Entries::Fold(fold) => fold.into_body(self.totals.files),
+            Entries::Children(children) => Body::Children(sorted(children)),
         };
         let mut hidden_names = self.hidden_names;
         hidden_names.sort_by(|a, b| {
@@ -211,6 +214,15 @@ impl Tree {
             body,
             hidden: self.hidden,
             hidden_names,
+        }
+    }
+}
+
+fn add_to_dir(children: &mut BTreeMap<OsString, ChildKind>, name: &OsStr, delta: Totals) {
+    match children.get_mut(name) {
+        Some(ChildKind::Dir(totals)) => *totals += delta,
+        _ => {
+            children.insert(name.to_owned(), ChildKind::Dir(delta));
         }
     }
 }

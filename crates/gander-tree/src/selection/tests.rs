@@ -3,11 +3,11 @@ use super::*;
 
 fn selection(patterns: &[&str]) -> Selection {
     let patterns: Vec<String> = patterns.iter().map(|p| (*p).to_owned()).collect();
-    Selection::new(&patterns).unwrap()
+    Selection::new(patterns).unwrap()
 }
 
 fn error(pattern: &str) -> GlobError {
-    Selection::new(&[pattern.to_owned()]).unwrap_err()
+    Selection::new(vec![pattern.to_owned()]).unwrap_err()
 }
 
 #[test]

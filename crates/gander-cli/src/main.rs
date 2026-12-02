@@ -46,7 +46,7 @@ fn summarize(cli: Cli) -> Result<Status, Error> {
     let selection = if cli.glob.is_empty() {
         None
     } else {
-        Some(Selection::new(&cli.glob).map_err(UsageError::from)?)
+        Some(Selection::new(cli.glob).map_err(UsageError::from)?)
     };
     gander_cli::run(&Config {
         inputs: cli.files.into_iter().map(Input::from).collect(),

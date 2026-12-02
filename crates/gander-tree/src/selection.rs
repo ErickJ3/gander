@@ -30,16 +30,16 @@ impl Selection {
     /// ```
     /// use gander_tree::{GlobError, Selection};
     ///
-    /// let selection = Selection::new(&["*.rs".to_owned(), "!tests".to_owned()])?;
+    /// let selection = Selection::new(vec!["*.rs".to_owned(), "!tests".to_owned()])?;
     /// assert_eq!(selection.patterns(), ["*.rs", "!tests"]);
-    /// assert!(matches!(Selection::new(&[String::new()]), Err(GlobError::Empty)));
+    /// assert!(matches!(Selection::new(vec![String::new()]), Err(GlobError::Empty)));
     /// # Ok::<(), GlobError>(())
     /// ```
-    pub fn new(patterns: &[String]) -> Result<Self, GlobError> {
+    pub fn new(patterns: Vec<String>) -> Result<Self, GlobError> {
         // An empty root strips nothing, so paths relative to the argument anchor there.
         let mut builder = GitignoreBuilder::new("");
         builder.allow_unclosed_class(false);
-        for pattern in patterns {
+        for pattern in &patterns {
             let body = pattern.strip_prefix('!').unwrap_or(pattern);
             // `add_line` silently drops a line that is blank once trailing spaces are trimmed.
             if body.trim_end().is_empty() {
@@ -61,7 +61,7 @@ impl Selection {
             .build()
             .map_err(|source| invalid(&patterns.join(" "), source))?;
         Ok(Self {
-            patterns: patterns.to_vec(),
+            patterns,
             has_includes: matcher.num_ignores() > 0,
             matcher,
         })

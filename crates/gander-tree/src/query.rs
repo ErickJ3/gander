@@ -175,19 +175,25 @@ struct Node {
 
 /// A group while splitting, borrowing its directory's node.
 #[derive(Debug, Clone, Copy)]
-enum Part<'a> {
-    Dir(&'a Path, &'a Node),
-    Direct(&'a Path, Totals),
+struct Part<'a> {
+    path: &'a Path,
+    kind: PartKind<'a>,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum PartKind<'a> {
+    Dir(&'a Node),
+    Direct(Totals),
 }
 
 impl Part<'_> {
     fn into_group(self) -> Group {
-        let (path, direct, totals) = match self {
-            Self::Dir(path, node) => (path, false, node.tree),
-            Self::Direct(path, totals) => (path, true, totals),
+        let (direct, totals) = match self.kind {
+            PartKind::Dir(node) => (false, node.tree),
+            PartKind::Direct(totals) => (true, totals),
         };
         Group {
-            path: slash(path),
+            path: slash(self.path),
             direct,
             totals,
         }
@@ -227,9 +233,9 @@ impl Dirs {
             let largest = parts
                 .iter()
                 .enumerate()
-                .filter_map(|(i, part)| match *part {
-                    Part::Dir(path, node) if node.has_subdirs => Some((i, path, node)),
-                    Part::Dir(..) | Part::Direct(..) => None,
+                .filter_map(|(i, part)| match part.kind {
+                    PartKind::Dir(node) if node.has_subdirs => Some((i, part.path, node)),
+                    PartKind::Dir(_) | PartKind::Direct(_) => None,
                 })
                 .max_by(|(_, a, x), (_, b, y)| {
                     x.tree
@@ -259,10 +265,16 @@ impl Dirs {
             .range::<Path, _>((Bound::Excluded(dir), Bound::Unbounded))
             .take_while(|(path, _)| path.starts_with(dir))
             .filter(|(path, _)| path.parent() == Some(dir))
-            .map(|(path, node)| Part::Dir(path, node))
+            .map(|(path, node)| Part {
+                path,
+                kind: PartKind::Dir(node),
+            })
             .collect();
         if direct != Totals::default() {
-            parts.push(Part::Direct(dir, direct));
+            parts.push(Part {
+                path: dir,
+                kind: PartKind::Direct(direct),
+            });
         }
         parts
     }

@@ -120,16 +120,23 @@ impl Ranking {
     }
 }
 
-/// A file ordered so that greater means listed first: more lines, then more bytes, then a
-/// smaller path. Binary and unreadable files count 0 lines.
+/// A file ordered so that greater means listed first: more lines, then text before binary,
+/// then more bytes, then a smaller path. Binary and unreadable files count 0 lines.
 #[derive(Debug)]
 struct Ranked(Child);
 
 impl Ord for Ranked {
     fn cmp(&self, other: &Self) -> Ordering {
         let (a, b) = (&self.0, &other.0);
-        (a.kind.lines(), a.kind.bytes())
-            .cmp(&(b.kind.lines(), b.kind.bytes()))
+        let key = |c: &Child| {
+            (
+                c.kind.lines(),
+                !matches!(c.kind, ChildKind::Binary { .. }),
+                c.kind.bytes(),
+            )
+        };
+        key(a)
+            .cmp(&key(b))
             .then_with(|| b.name.as_encoded_bytes().cmp(a.name.as_encoded_bytes()))
     }
 }

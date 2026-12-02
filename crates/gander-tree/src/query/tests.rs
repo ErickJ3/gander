@@ -109,6 +109,18 @@ fn binary_files_rank_after_text_then_by_bytes() {
 }
 
 #[test]
+fn empty_text_file_ranks_before_binary_files() {
+    let mut fold = Fold::new(NonZeroUsize::new(2));
+    fold.record(
+        Path::new("x.bin"),
+        ChildKind::Binary { bytes: 38 },
+        delta(38),
+    );
+    fold.record(Path::new("empty"), text(0), delta(0));
+    assert_eq!(file_names(&fold.into_body(2)), ["empty", "x.bin"]);
+}
+
+#[test]
 fn paths_are_slash_separated() {
     let b = body(None, &[("lib/_tests_/c.ts", 2)]);
     assert_eq!(file_names(&b), ["lib/_tests_/c.ts"]);

@@ -19,10 +19,16 @@ pub struct Totals {
 
 impl AddAssign for Totals {
     fn add_assign(&mut self, other: Self) {
-        self.files += other.files;
-        self.lines += other.lines;
-        self.bytes += other.bytes;
-        self.unreadable += other.unreadable;
+        let Self {
+            files,
+            lines,
+            bytes,
+            unreadable,
+        } = other;
+        self.files += files;
+        self.lines += lines;
+        self.bytes += bytes;
+        self.unreadable += unreadable;
     }
 }
 

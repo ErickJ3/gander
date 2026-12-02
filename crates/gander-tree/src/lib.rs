@@ -17,5 +17,7 @@ mod walk;
 pub use listing::{Body, Child, ChildKind, Group, Hidden, Listing, Totals};
 pub use query::{Fold, Query};
 pub use selection::{GlobError, Selection};
-pub use tree::{Scanned, Tree, scan};
+#[cfg(any(test, feature = "test-util"))]
+pub use tree::scan;
+pub use tree::{Scanned, Tree};
 pub use walk::{Walked, walk};

@@ -12,7 +12,8 @@ use std::num::NonZeroUsize;
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
 
-/// The most file lines shown without `--top`, and the most groups a split may lead to.
+/// The most file lines shown without `--top`, and the most groups a split may lead to. One
+/// bound for both keeps a query body at most `ROWS` lines whichever form it takes.
 pub(crate) const ROWS: usize = 20;
 
 /// What a directory summary selects and ranks; both parts apply only to directory arguments.
@@ -45,8 +46,7 @@ impl Fold {
     #[must_use]
     pub fn new(top: Option<NonZeroUsize>) -> Self {
         Self {
-            // One more than `ROWS` tells "at most `ROWS`" from "more".
-            ranking: Ranking::new(top.map_or(ROWS + 1, NonZeroUsize::get)),
+            ranking: Ranking::new(top.map_or(ROWS, NonZeroUsize::get)),
             dirs: top.is_none().then(Dirs::default),
         }
     }

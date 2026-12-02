@@ -11,7 +11,8 @@ use gander_detect::Format;
 use std::collections::VecDeque;
 use std::io::{self, Read};
 
-/// Bytes kept from the start and the end of the input for samples.
+/// Bytes kept from the start and the end of the input for samples. Samples come only from these
+/// bytes, so a line that crosses either edge is cut to the part inside it.
 const WINDOW: usize = 64 * 1024;
 
 /// What one input holds: its counts, its format, and sample lines from each end.

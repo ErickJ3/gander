@@ -27,6 +27,7 @@ pub struct Scanned {
 /// # Errors
 ///
 /// Returns the first read error other than [`io::ErrorKind::Interrupted`].
+#[cfg(any(test, feature = "test-util"))]
 pub fn scan(r: impl Read) -> io::Result<Scanned> {
     scan_sized(r, || None)
 }

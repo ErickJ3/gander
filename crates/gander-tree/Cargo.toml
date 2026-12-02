@@ -7,6 +7,9 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+test-util = []
+
 [dependencies]
 gander-count.workspace = true
 gander-detect.workspace = true

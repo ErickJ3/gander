@@ -1,24 +1,23 @@
-# gander
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo.png">
+    <img alt="gander" src="assets/logo-light.png" width="420">
+  </picture>
+</p>
 
-Summarize a file, directory or stream at a glance: line count, size, detected
-format, and a sample of its contents. Every summary fits in a few lines, and
-`gander` never prompts for input.
+<p align="center">Summarize a file, directory or stream at a glance.</p>
 
-Named after "take a gander," English slang for a quick look.
+`gander` prints a file's line count, size, detected format and a sample of its
+contents in a few lines, and it never prompts for input. The name comes from
+"take a gander," English slang for a quick look.
 
-```console
-$ gander sales.csv
-sales.csv · 48,213 lines · 3.1 MiB · CSV (comma-delimited, with header)
-columns: date, customer, product, amount, status
-first:   2026-01-02,Acme Corp,Bolt,12.50,paid
-last:    2026-09-27,Beta LLC,Nut,3.10,pending
-```
+<img alt="gander sales.csv: 48,213 lines, 1.8 MiB, CSV with a header, its columns, and the first and last rows" src="assets/summary.png" width="656">
 
 One call gives you what `wc`, `head`, `tail` and `file` tell you separately. In
 a pipeline it counts what flows through, like `pv`, and also says what the data
 is.
 
-**Status:** early development. The interface may change before 1.0.
+`gander` is in early development, and the interface may change before 1.0.
 
 ## Installation
 
@@ -43,16 +42,7 @@ gander access.log data/*.json
 A directory prints totals for the tree, then one line per direct child,
 subdirectories first, each group largest first:
 
-```console
-$ gander app
-app/ · 8 files · 3,986 lines · 216 KiB
-  src/        4 files · 3,470 lines · 174 KiB
-  tests/      1 file · 430 lines · 21 KiB
-  logo.png    18 KiB · binary
-  README.md   64 lines · 3.0 KiB · # app
-  Cargo.toml  22 lines · 1019 B · [package]
-  … 5 hidden: target/  .env  .git/  +1
-```
+<img alt="gander on a directory: totals for the tree, one line per child, and a footer counting hidden entries" src="assets/directory.png" width="772">
 
 The walk skips hidden entries and anything matched by `.ignore` or `.gitignore`,
 and does not follow symlinks. The `… N hidden` footer counts what was skipped;
@@ -63,27 +53,14 @@ adds no lines.
 matching files and lists where they are. `--top K` lists the K files with the
 most lines anywhere in the tree, binary files last:
 
-```console
-$ gander web --glob '*.ts' --glob '!*.test.ts' --glob '!__tests__'
-web/ · *.ts !*.test.ts !__tests__ · 4 files · 815 lines · 6.8 KiB
-  src/server.ts     340 lines · 2.9 KiB · import http from 'node:http';
-  src/lib/db.ts     260 lines · 2.2 KiB · export class Db {
-  src/app.ts        120 lines · 995 B · import { start } from './server';
-  src/lib/cache.ts  95 lines · 774 B · export const cache = new Map();
-```
+<img alt="gander crates with --glob '*.rs' and --glob '!tests': 39 matching files grouped by directory" src="assets/glob.png" width="581">
 
 Past 20 matches, lines group by directory (`D/*` counts files directly in `D`).
 
 `-s` prints only the header line of each summary, so counting several
 directories, or the files a pattern matches, takes one call:
 
-```console
-$ gander -s crates/gander-tree crates/gander-render
-crates/gander-tree/ · 10 files · 1,489 lines · 45 KiB
-crates/gander-render/ · 6 files · 1,844 lines · 54 KiB
-$ gander -s crates --glob '*.rs'
-crates/ · *.rs · 51 files · 10,364 lines · 314 KiB
-```
+<img alt="gander -s on two directories and on a glob, one totals line each" src="assets/totals.png" width="514">
 
 It keeps the `… N hidden` footer and refuses `--top` and `--json`.
 
@@ -93,12 +70,7 @@ At the end of a pipeline, `gander` prints only the summary. Between stages, inpu
 passes through to stdout byte for byte and the summary goes to stderr when input
 ends:
 
-```console
-$ cat access.log | gander -L input | grep " 500 " | gander -L grep | wc -l
-[input] 1,204,332 lines · 187 MiB
-[grep] 0 lines
-0
-```
+<img alt="A pipeline with two labeled gander stages: [input] 400,000 lines, [grep] 0 lines" src="assets/pipeline.png" width="681">
 
 `-l` follows a long-running stream on stdin. On a terminal stderr one status line
 is redrawn in place every second and erased before the final summary; elsewhere
@@ -107,10 +79,7 @@ last one, so an idle `tail -f` adds nothing to a log. Status lines are cut to
 `--width` (lower it for a narrow terminal) and do not count toward
 `--max-output`. `-l` refuses file arguments, `--json` and `--if-empty`.
 
-```console
-$ tail -f app.log | gander -l | grep ERROR
-[stdin] 18,402 lines · 2,310 lines/s · last: 2026-09-28T18:44:10 INFO request ok
-```
+<img alt="tail -f piped through gander -l: a status line with the line count, rate and last line" src="assets/live.png" width="731">
 
 If downstream stops reading early (`head`, `grep -m`), `gander` stops too, marks
 the summary partial and exits 0, so a pipeline's status never changes, even
@@ -152,8 +121,7 @@ under `set -o pipefail`.
 - A line ends at `\n`, `\r\n` counts as one ending, and an unterminated last
   line still counts, so `gander` can report one more line than `wc -l`.
 - Sizes use binary units (KiB, MiB, GiB).
-- Colors and in-place updates appear only on a terminal. `NO_COLOR` turns colors
-  off.
+- In-place updates appear only on a terminal.
 - Counting reads the whole input (disk speed, like `wc -l`); detection and the
   first sample read only the first few KiB.
 
@@ -169,10 +137,7 @@ columnar (`ps`, `df`). Plain text gets no label. CSV and TSV with a header add a
 `--json` prints one object per input per line, with the same fields as the text
 summary:
 
-```console
-$ gander --json notes.txt
-{"schema":1,"source":"notes.txt","kind":"file","partial":false,"lines":2,"bytes":13,"format":null,"first":["buy milk"],"last":["call"]}
-```
+<img alt="gander --json notes.txt printing one JSON object" src="assets/json.png" width="731">
 
 `schema` goes up only on breaking changes. Minor releases may add fields, never
 remove, rename or retype them.
@@ -204,9 +169,9 @@ rerunning `gander init` refreshes them in place. Prefer plain text over `--json`
 for agents. Samples are real lines from your data, so whatever `gander` prints
 goes to the model provider.
 
-[`bench/`](bench/README.md) measures what the rules change for an agent (time, cost,
-tokens, accuracy) on a pinned public repo, so you can reproduce the numbers, and how
-often agents use `gander` in your own sessions.
+[`bench/`](bench/README.md) measures what the rules change for an agent (time,
+cost, tokens and accuracy) on a pinned public repo, so you can reproduce the
+numbers. It also counts how often agents use `gander` in your own sessions.
 
 ## Roadmap
 

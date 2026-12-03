@@ -59,6 +59,22 @@ Auth comes from `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` when set, else 
 - Agent: headless `claude -p`, tools limited to Bash, Read, Grep and Glob. The prompts
   ask it not to edit, build or run tests.
 
+## Structure facts
+
+Each target's `structure` task asks for the modules most others depend on and for the
+first and last line of one named item. Its facts come from tools independent of `gander`,
+at the pinned commit, so recompute them the same way for a new pin. The prompt asks for as
+many modules as rank above the first tie, at most three.
+
+- `rust-analyzer`: hubs are the members under `crates/` that the most other members list
+  with `"kind": null` in `cargo metadata --no-deps --format-version 1`; the line span of
+  `cargo_to_crate_graph` comes from `syn`, with `proc-macro2`'s `span-locations` feature.
+- `django`: hubs are the modules under `django/` imported by the most other files of
+  `django/`, from CPython `ast` (3.11 or later, for `except*`), with relative imports
+  resolved, `from pkg import name` counted for `pkg` and also for `pkg.name` when `name` is
+  a submodule, and self-imports dropped; the line span of `ForeignKey` is the
+  `ClassDef`'s `lineno` and `end_lineno`.
+
 ## Isolation
 
 Each run gets a fresh copy of the target and a clean environment: `env -i`, with `HOME`

@@ -1,0 +1,6 @@
+\bdjango[./]conf(?:/__init__\.py)?(?![\w/]|\.\w)
+(?:django[./])?core[./]exceptions\b
+\bdjango[./]db(?:/__init__\.py)?(?![\w/]|\.\w)
+fields[./]related\b
+\b970\b
+\b1348\b

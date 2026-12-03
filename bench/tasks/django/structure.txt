@@ -1,0 +1,4 @@
+Explore the project in the current directory. I want to know:
+1. The three modules inside the django/ package that the most other modules of django/ import, counting each importing file once.
+2. Where the class `ForeignKey` is defined: its file, the line of its `class` keyword, and the last line of the class body.
+Be concrete with file paths and numbers. Do not modify files, build, or run tests.

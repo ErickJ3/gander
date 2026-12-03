@@ -1,11 +1,15 @@
-"""Claude Code PreToolUse hook for Bash: reminds the agent to use gander, never blocks.
+"""Claude Code hook that steers the agent to gander, never blocks.
 
-Matches the same commands `stats.py` counts as `explore`, except a `cat` of a small file.
+On SessionStart it adds `gander .`'s output to the context, so the agent starts from it instead
+of an opening round of ls, du and find. On PreToolUse for Bash it reminds the agent to use
+gander for the same commands `stats.py` counts as `explore`, except a `cat` of a small file.
 """
 
 import json
 import re
 import shlex
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -51,16 +55,32 @@ def reminder(command, cwd):
     return "\n".join(lines) or None
 
 
+def session_start(cwd, gander):
+    listing = subprocess.run(
+        [gander, "."], cwd=cwd, capture_output=True, text=True, timeout=10, check=True
+    ).stdout
+    return (
+        "Output of `gander .` in the project root, run at session start:\n\n"
+        f"{listing}\nStart from it. Explore deeper with `gander <dir>` and count with `gander -s`"
+        " instead of ls, find, tree, du, wc or file."
+    )
+
+
 def main():
     try:
         event = json.load(sys.stdin)
-        if event.get("tool_name") != "Bash":
+        name = event.get("hook_event_name")
+        if name == "SessionStart":
+            gander = shutil.which("gander")
+            text = session_start(event["cwd"], gander) if gander else None
+        elif name == "PreToolUse" and event.get("tool_name") == "Bash":
+            text = reminder(event["tool_input"]["command"], event["cwd"])
+        else:
             return
-        text = reminder(event["tool_input"]["command"], event["cwd"])
     except Exception:
         return
     if text:
-        output = {"hookEventName": "PreToolUse", "additionalContext": text}
+        output = {"hookEventName": name, "additionalContext": text}
         print(json.dumps({"hookSpecificOutput": output}))
 
 

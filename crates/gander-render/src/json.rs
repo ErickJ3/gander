@@ -25,7 +25,16 @@ struct File<'a> {
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     table: Option<Table>,
     first: Vec<String>,
+    /// Present only when the text summary prints a `doc:` line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    doc: Option<Doc>,
     last: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct Doc {
+    line: usize,
+    text: String,
 }
 
 #[derive(Serialize)]
@@ -121,6 +130,10 @@ pub fn file(s: &Summary, width: usize, partial: bool) -> String {
         format: format_id(&s.format),
         table,
         first: samples(&s.first),
+        doc: s.doc.as_ref().map(|(line, text)| Doc {
+            line: *line,
+            text: cut(String::from_utf8_lossy(text).into_owned(), width),
+        }),
         last: samples(&s.last),
     })
 }

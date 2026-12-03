@@ -39,6 +39,11 @@ cargo install --path crates/gander-cli --locked
 gander access.log data/*.json
 ```
 
+A source file whose generated-file marker or module doc is not on line 1, such
+as a doc below a license header, gets a `doc:` line after `first:` with that
+line's number and text (`doc:   4: //! Walks the tree.`), and a `doc` field in
+`--json`.
+
 A directory prints totals for the tree, then one line per direct child,
 subdirectories first, each group largest first:
 

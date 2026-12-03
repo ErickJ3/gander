@@ -7,9 +7,11 @@
 #![forbid(unsafe_code)]
 
 use gander_count::Count;
-use gander_detect::Format;
+use gander_detect::{Format, Kind};
 use std::collections::VecDeque;
+use std::ffi::OsStr;
 use std::io::{self, Read};
+use std::path::Path;
 
 /// Bytes kept from the start and the end of the input for samples. Samples come only from these
 /// bytes, so a line that crosses either edge is cut to the part inside it.
@@ -28,6 +30,9 @@ pub struct Summary {
     pub first: Vec<Vec<u8>>,
     /// Sample lines from the end, without line endings; never overlapping `first`.
     pub last: Vec<Vec<u8>>,
+    /// The 1-based number and text of the generated marker or module doc that says what the
+    /// input is, when samples are on and that line is not line 1.
+    pub doc: Option<(usize, Vec<u8>)>,
 }
 
 /// Reads `r` to the end, counting lines and bytes, detecting the format when `detect` is set,
@@ -144,14 +149,37 @@ impl Sampler {
             .map(<[u8]>::to_vec)
             .collect();
         last.reverse();
+        let doc = if n > 0 {
+            doc_line(&source, &self.head)
+        } else {
+            None
+        };
         Summary {
             source,
             count: self.count,
             format,
             first,
             last,
+            doc,
         }
     }
+}
+
+/// Returns the generated marker or module doc of `head`, chosen by the extension of `source`,
+/// when it is not on line 1. Reads only the first [`gander_detect::WINDOW`] bytes, as a
+/// directory row's hint does, so the two agree.
+fn doc_line(source: &str, head: &[u8]) -> Option<(usize, Vec<u8>)> {
+    let head = &head[..head.len().min(gander_detect::WINDOW)];
+    if gander_detect::is_binary(head) {
+        return None;
+    }
+    let ext = Path::new(source)
+        .extension()
+        .and_then(OsStr::to_str)
+        .unwrap_or("");
+    let line = gander_detect::meaningful_line(ext, head)?;
+    (matches!(line.kind, Kind::Generated | Kind::Doc) && line.number > 1)
+        .then(|| (line.number, line.text.to_vec()))
 }
 
 /// Tracks the last complete line of an input fed in chunks, keeping at most `cap` bytes of it.
@@ -345,6 +373,48 @@ mod tests {
         assert_eq!(s.format, Format::Binary);
         assert_eq!(s.count.lines(), 1);
         assert!(s.first.is_empty() && s.last.is_empty());
+    }
+
+    fn doc(source: &str, input: &[u8], n: usize) -> Option<(usize, String)> {
+        let s = scan(source.into(), input, n, true).unwrap();
+        s.doc
+            .map(|(no, text)| (no, String::from_utf8(text).unwrap()))
+    }
+
+    #[test]
+    fn doc_off_line_one_is_kept() {
+        let src = b"// Vendored from https://example.com/x\n//! Recoverable assertions.\nuse a;\n";
+        assert_eq!(
+            doc("assert.rs", src, 1),
+            Some((2, "//! Recoverable assertions.".into()))
+        );
+    }
+
+    #[test]
+    fn doc_on_line_one_is_not_repeated() {
+        assert_eq!(
+            doc("walk.rs", b"//! Walking a directory.\nuse a;\n", 1),
+            None
+        );
+    }
+
+    #[test]
+    fn code_line_is_never_a_doc() {
+        assert_eq!(doc("v.py", b"import re\n\nEMPTY = ()\n", 1), None);
+    }
+
+    #[test]
+    fn no_doc_without_samples() {
+        let src = b"// Vendored\n//! Doc line.\n";
+        assert_eq!(doc("assert.rs", src, 0), None);
+    }
+
+    #[test]
+    fn binary_has_no_doc() {
+        let src = b"// Vendored\n//! Doc line.\n\0";
+        assert_eq!(doc("assert.rs", src, 1), None);
+        let s = scan("assert.rs".into(), &src[..], 1, false).unwrap();
+        assert_eq!(s.doc, None);
     }
 
     #[test]

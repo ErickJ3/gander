@@ -1,0 +1,5 @@
+db[./]models
+contrib[./]admin
+core[./]management
+conf[./]locale
+runtests\.py

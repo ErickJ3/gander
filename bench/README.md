@@ -33,6 +33,8 @@ Auth comes from `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` when set, else 
   their facts, `<task>.expect`.
   - `rust-analyzer`: [rust-analyzer](https://github.com/rust-lang/rust-analyzer) at tag
     `2026-09-28`, about 700k lines of Rust.
+  - `django`: [Django](https://github.com/django/django) at tag `6.1.4`, about 560k lines
+    of Python in `django/`.
 - Checkouts: each target is fetched once into `$BENCH_WORK/checkouts/<target>`, and again
   when that checkout is at another commit. If the pinned commit cannot be fetched, the run
   stops before any session starts. `$BENCH_WORK/checkout`, left by runs from before

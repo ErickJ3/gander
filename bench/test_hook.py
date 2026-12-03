@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from hook import reminder
+from hook import reminder, session_start
 
 
 class Reminder(unittest.TestCase):
@@ -37,6 +37,18 @@ class Reminder(unittest.TestCase):
             "rg cat src",
         ]:
             self.assertIsNone(self.remind(command), command)
+
+
+class SessionStart(unittest.TestCase):
+    def test_adds_gander_output_from_the_session_cwd(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        gander = Path(tmp.name, "gander")
+        gander.write_text('#!/bin/sh\necho "$PWD $1"\n')
+        gander.chmod(0o755)
+        text = session_start(tmp.name, str(gander))
+        self.assertIn(f"{Path(tmp.name).resolve()} .", text)
+        self.assertIn("gander <dir>", text)
 
 
 if __name__ == "__main__":

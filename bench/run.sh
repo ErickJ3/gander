@@ -129,8 +129,10 @@ if [[ $hook == 1 ]]; then
   cp "$bench/hook.py" "$bench/stats.py" "$out/"
   "$python" -c 'import json, shlex, sys
 command = shlex.join(sys.argv[1:])
-hook = {"matcher": "Bash", "hooks": [{"type": "command", "command": command}]}
-print(json.dumps({"hooks": {"PreToolUse": [hook]}}))' "$python" "$out/hook.py" > "$out/hook-settings.json"
+hooks = [{"type": "command", "command": command}]
+start = {"matcher": "startup", "hooks": hooks}
+bash = {"matcher": "Bash", "hooks": hooks}
+print(json.dumps({"hooks": {"SessionStart": [start], "PreToolUse": [bash]}}))' "$python" "$out/hook.py" > "$out/hook-settings.json"
 fi
 
 run() {

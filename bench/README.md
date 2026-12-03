@@ -14,7 +14,7 @@ ROUNDS=1 bench/run.sh                 # smoke test
 MODEL=claude-opus-5-5 bench/run.sh
 BENCH_WORK=/var/tmp/gb bench/run.sh   # work dir, default /tmp/gander-bench
 RULES=old.md,new.md bench/run.sh      # one more arm per rules file
-HOOK=1 bench/run.sh                   # one more arm with the reminder hook
+HOOK=1 bench/run.sh                   # one more arm with the gander hooks
 SYSTEM=bench/auto-mode.txt bench/run.sh  # append a file to every arm's system prompt
 ```
 
@@ -48,10 +48,13 @@ Auth comes from `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` when set, else 
   named after the file, without `.md`: it gets the same `gander`, and the file's text
   appended to the target's `CLAUDE.md`. The run directory keeps a copy of each file.
   Use it to compare rule wordings in one run. `HOOK=1` adds a `hook` arm: the `gander`
-  arm plus `hook.py` as a Claude Code `PreToolUse` hook on Bash, passed with `--settings`
-  so the target tree stays the same as in the other arms. For a command `explore` would
-  count, the hook adds a short reminder to use `gander` to the agent's context and lets
-  the command run. A `cat` of a file up to 200 lines gets no reminder.
+  arm plus `hook.py` as a Claude Code `SessionStart` hook and a `PreToolUse` hook on Bash,
+  passed with `--settings` so the target tree stays the same as in the other arms. At
+  session start the hook adds `gander .`'s output to the agent's context, so the agent can
+  start from it instead of a round of `ls`, `du` and `find`. For a command `explore` would
+  count, it adds a short reminder to use `gander` and lets the command run. A `cat` of a
+  file up to 200 lines gets no reminder. The run in `results/2026-12-03-634197b.md` had
+  the reminder only.
 - System prompt: `SYSTEM` appends a file to every arm's system prompt. Headless
   `claude -p` leaves out the paragraph interactive auto mode adds, which tells the agent
   to read files with `cat` and search with `find`. `auto-mode.txt` holds that paragraph,

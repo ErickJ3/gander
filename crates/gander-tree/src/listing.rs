@@ -41,7 +41,8 @@ pub enum ChildKind {
     Text {
         /// Its lines and bytes.
         count: Count,
-        /// Its first non-blank line without leading whitespace, when it has one.
+        /// Its first meaningful line, the one that best says what the file is, when it has a
+        /// non-blank line. Absent for files a directory summary does not print.
         hint: Option<Vec<u8>>,
     },
     /// A binary file.

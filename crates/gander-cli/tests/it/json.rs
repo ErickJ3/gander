@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::helpers::{arg, dir_with, gander, scratch, scratch_dir, text};
+use crate::helpers::{VALIDATORS_PY, arg, dir_with, gander, scratch, scratch_dir, text};
 
 fn file_with(name: &str, content: &[u8]) -> PathBuf {
     let path = scratch(name);
@@ -429,4 +429,15 @@ fn directory_without_a_query_has_no_query_keys() {
     let object = object(&gander(&["--json", arg(&d)], b"").stdout);
     assert!(object.get("glob").is_none(), "{object}");
     assert!(object.get("view").is_none(), "{object}");
+}
+
+#[test]
+fn hint_is_the_meaningful_line() {
+    let d = dir_with("json-dir-meaningful", &[("validators.py", VALIDATORS_PY)]);
+    let o = object(&gander(&["--json", arg(&d)], b"").stdout);
+    assert_eq!(o["children"][0]["name"], "validators.py");
+    assert_eq!(
+        o["children"][0]["hint"],
+        r#"EMPTY_VALUES = (None, "", [], (), {})"#
+    );
 }

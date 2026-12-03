@@ -133,6 +133,9 @@ fn make_removable(path: &Path) {
 #[cfg(not(unix))]
 fn make_removable(_: &Path) {}
 
+/// A Python module that opens with imports, one of them spread over three lines.
+pub(crate) const VALIDATORS_PY: &[u8] = b"import ipaddress\nimport re\n\nfrom django.core.exceptions import (\n    ValidationError,\n)\n\nEMPTY_VALUES = (None, \"\", [], (), {})\n";
+
 /// Returns every byte value plus CRLF endings and an unterminated last line.
 pub(crate) fn binary_fixture() -> Vec<u8> {
     let mut bytes: Vec<u8> = (0..=255).collect();

@@ -3,7 +3,7 @@
 use crate::listing::{Body, Child, ChildKind, Hidden, Listing, Totals};
 use crate::query::Fold;
 use gander_count::Count;
-use gander_detect::{WINDOW, is_binary};
+use gander_detect::{WINDOW, is_binary, meaningful_line};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -135,17 +135,17 @@ impl Tree {
             unreadable: 0,
         };
         self.totals += delta;
-        let kind = if binary {
+        let mut kind = if binary {
             ChildKind::Binary { bytes: file.bytes }
         } else {
             ChildKind::Text {
                 count: file.count,
-                hint: hint(&file.head).map(<[u8]>::to_vec),
+                hint: None,
             }
         };
         let children = match &mut self.entries {
             Entries::Fold(fold) => {
-                fold.record(path, kind, delta);
+                fold.record(path, kind, delta, &file.head);
                 return;
             }
             Entries::Children(children) => children,
@@ -156,6 +156,7 @@ impl Tree {
         if nested {
             add_to_dir(children, name, delta);
         } else {
+            set_hint(&mut kind, path, &file.head);
             children.insert(name.to_owned(), kind);
         }
     }
@@ -251,13 +252,13 @@ fn split(path: &Path) -> Option<(&OsStr, bool)> {
     Some((name, parts.next().is_some()))
 }
 
-/// Returns the first line of `head` holding a non-whitespace byte, without its leading
-/// whitespace and trailing `\r`.
-pub(crate) fn hint(head: &[u8]) -> Option<&[u8]> {
-    head.split(|&b| b == b'\n')
-        .map(|line| line.trim_ascii_start())
-        .find(|line| !line.is_empty())
-        .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
+/// Sets a text file's hint to the meaningful line of `head`, the file's first [`WINDOW`]
+/// bytes, chosen by the extension of `path`. Other kinds have no hint.
+pub(crate) fn set_hint(kind: &mut ChildKind, path: &Path, head: &[u8]) {
+    if let ChildKind::Text { hint, .. } = kind {
+        let ext = path.extension().and_then(OsStr::to_str).unwrap_or("");
+        *hint = meaningful_line(ext, head).map(|line| line.text.to_vec());
+    }
 }
 
 #[cfg(test)]

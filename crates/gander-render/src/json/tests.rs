@@ -278,3 +278,25 @@ fn group_lines_have_directory_and_direct_objects() {
         "{line}"
     );
 }
+
+#[test]
+fn doc_object_only_when_the_text_has_a_doc_line() {
+    let s = scan(
+        "assert.rs".into(),
+        &b"// Vendored\n//! Recoverable assertions.\nfn f() {}\n"[..],
+        1,
+        false,
+    )
+    .unwrap();
+    assert!(
+        file(&s, 80, false).contains(r#""doc":{"line":2,"text":"//! Recoverable assertions."}"#)
+    );
+    let s = scan(
+        "walk.rs".into(),
+        &b"//! Walking.\nfn f() {}\n"[..],
+        1,
+        false,
+    )
+    .unwrap();
+    assert!(!file(&s, 80, false).contains("\"doc\""));
+}

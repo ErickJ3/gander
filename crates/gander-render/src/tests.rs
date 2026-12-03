@@ -711,3 +711,49 @@ fn directory_header_with_an_overflowing_footer_cuts() {
     );
     assert!(!budget.admit(1));
 }
+
+fn source(name: &str, input: &[u8]) -> Summary {
+    scan(name.into(), input, 1, false).unwrap()
+}
+
+#[test]
+fn doc_line_follows_the_first_samples() {
+    let s = source(
+        "assert.rs",
+        b"// Vendored from x\n//! Recoverable assertions.\nuse a;\nfn f() {}\n",
+    );
+    let out = summary(&s, 80);
+    assert_eq!(
+        out.lines().skip(1).collect::<Vec<_>>(),
+        [
+            "first: // Vendored from x",
+            "doc:   2: //! Recoverable assertions.",
+            "last:  fn f() {}",
+        ]
+    );
+}
+
+#[test]
+fn doc_line_is_escaped_and_cut_to_width() {
+    let s = source(
+        "assert.rs",
+        b"// Vendored\n//! Bell \x07 then a long tail of words\nfn f() {}\n",
+    );
+    let doc = summary(&s, 12)
+        .lines()
+        .find(|l| l.starts_with("doc:"))
+        .map(str::to_owned);
+    assert_eq!(
+        doc,
+        Some(format!(
+            "doc:   2: {}",
+            clean(b"//! Bell \x07 then a long tail of words", 12)
+        ))
+    );
+}
+
+#[test]
+fn no_doc_line_without_a_doc() {
+    let s = source("walk.rs", b"//! Walking.\nfn f() {}\n");
+    assert!(!summary(&s, 80).contains("doc:"));
+}

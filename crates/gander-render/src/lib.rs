@@ -17,7 +17,8 @@ use gander_tree::{Body, ChildKind, Hidden, Listing, Totals};
 use std::ffi::OsStr;
 
 /// Renders a file summary: the [`header`] line, the `columns:` line of a table with a
-/// header, then the first and last samples. Binary input is the header alone.
+/// header, then the first samples, the `doc:` line when the summary has one, and the last
+/// samples. Binary input is the header alone.
 #[must_use]
 pub fn summary(s: &Summary, width: usize) -> String {
     let mut out = header(s);
@@ -30,12 +31,17 @@ pub fn summary(s: &Summary, width: usize) -> String {
     } else {
         "first:".len()
     };
-    for (label, lines) in [("first:", &s.first), ("last:", &s.last)] {
+    let samples = |out: &mut String, label: &str, lines: &[Vec<u8>]| {
         for (i, l) in lines.iter().enumerate() {
             let tag = if i == 0 { label } else { "" };
-            out += &format!("{tag:<pad$} {}\n", clean(l, width));
+            *out += &format!("{tag:<pad$} {}\n", clean(l, width));
         }
+    };
+    samples(&mut out, "first:", &s.first);
+    if let Some((no, text)) = &s.doc {
+        out += &format!("{:<pad$} {no}: {}\n", "doc:", clean(text, width));
     }
+    samples(&mut out, "last:", &s.last);
     out
 }
 

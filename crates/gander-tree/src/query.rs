@@ -5,6 +5,7 @@
 
 use crate::listing::{Body, Child, ChildKind, Group, Totals};
 use crate::selection::Selection;
+use crate::tree::set_hint;
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeMap, BinaryHeap};
 use std::ffi::OsString;
@@ -51,15 +52,18 @@ impl Fold {
         }
     }
 
-    /// Adds the file read at `path`, relative to the argument.
-    pub(crate) fn record(&mut self, path: &Path, kind: ChildKind, delta: Totals) {
+    /// Adds the file read at `path`, relative to the argument, whose first bytes are `head`.
+    pub(crate) fn record(&mut self, path: &Path, kind: ChildKind, delta: Totals, head: &[u8]) {
         if let Some(dirs) = &mut self.dirs {
             dirs.add(path, delta);
         }
-        self.ranking.push(Child {
-            name: slash(path),
-            kind,
-        });
+        self.ranking.push(
+            Child {
+                name: slash(path),
+                kind,
+            },
+            head,
+        );
     }
 
     /// Adds the entry at `path`, relative to the argument, that could not be read.
@@ -99,14 +103,15 @@ impl Ranking {
         }
     }
 
-    fn push(&mut self, child: Child) {
+    /// Adds `child` if it ranks among the first, setting its hint from `head` only then.
+    fn push(&mut self, child: Child, head: &[u8]) {
         let ranked = Ranked(child);
         if self.heap.len() < self.cap {
-            self.heap.push(Reverse(ranked));
+            self.heap.push(Reverse(ranked.hinted(head)));
         } else if let Some(mut smallest) = self.heap.peek_mut()
             && ranked > smallest.0
         {
-            *smallest = Reverse(ranked);
+            *smallest = Reverse(ranked.hinted(head));
         }
     }
 
@@ -124,6 +129,14 @@ impl Ranking {
 /// then more bytes, then a smaller path. Binary and unreadable files count 0 lines.
 #[derive(Debug)]
 struct Ranked(Child);
+
+impl Ranked {
+    fn hinted(mut self, head: &[u8]) -> Self {
+        let Child { name, kind } = &mut self.0;
+        set_hint(kind, Path::new(name), head);
+        self
+    }
+}
 
 impl Ord for Ranked {
     fn cmp(&self, other: &Self) -> Ordering {

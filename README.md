@@ -44,6 +44,12 @@ subdirectories first, each group largest first:
 
 <img alt="gander on a directory: totals for the tree, one line per child, and a footer counting hidden entries" src="assets/directory.png" width="772">
 
+A file's line ends with the line that best says what the file is. In Rust,
+Python, JS/TS, Go and shell that is a generated-file marker, else the module
+doc, else the first line of code past imports, license headers and directives;
+in Markdown the first `# ` heading or line of prose, in HTML the `<title>`. Any
+other file shows its first non-blank line.
+
 The walk skips hidden entries and anything matched by `.ignore` or `.gitignore`,
 and does not follow symlinks. The `… N hidden` footer counts what was skipped;
 name an entry to see it. A file with a NUL byte in its first 8 KiB is binary and
@@ -138,6 +144,9 @@ columnar (`ps`, `df`). Plain text gets no label. CSV and TSV with a header add a
 summary:
 
 <img alt="gander --json notes.txt printing one JSON object" src="assets/json.png" width="731">
+
+In a directory object, a file's `hint` is the line its text row ends with,
+chosen as above, so it is not always line 1.
 
 `schema` goes up only on breaking changes. Minor releases may add fields, never
 remove, rename or retype them.

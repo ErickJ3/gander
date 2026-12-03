@@ -42,7 +42,7 @@ fn totals(files: u64, bytes: u64, unreadable: u64) -> Totals {
 fn body(top: Option<usize>, files: &[(&str, u64)]) -> Body {
     let mut fold = Fold::new(top.and_then(NonZeroUsize::new));
     for &(path, bytes) in files {
-        fold.record(Path::new(path), text(bytes), delta(bytes));
+        fold.record(Path::new(path), text(bytes), delta(bytes), b"");
     }
     fold.into_body(files.len() as u64)
 }
@@ -89,22 +89,28 @@ fn fewer_than_k_keeps_all() {
 #[test]
 fn lines_outrank_bytes() {
     let mut fold = Fold::new(NonZeroUsize::new(1));
-    fold.record(Path::new("long"), lines(100, 2), delta(200));
-    fold.record(Path::new("wide"), lines(2, 501), delta(1002));
+    fold.record(Path::new("long"), lines(100, 2), delta(200), b"");
+    fold.record(Path::new("wide"), lines(2, 501), delta(1002), b"");
     assert_eq!(file_names(&fold.into_body(2)), ["long"]);
 }
 
 #[test]
 fn binary_files_rank_after_text_then_by_bytes() {
     let mut fold = Fold::new(NonZeroUsize::new(3));
-    fold.record(Path::new("t"), text(3), delta(3));
-    fold.record(Path::new("x.png"), ChildKind::Binary { bytes: 9 }, delta(9));
+    fold.record(Path::new("t"), text(3), delta(3), b"");
+    fold.record(
+        Path::new("x.png"),
+        ChildKind::Binary { bytes: 9 },
+        delta(9),
+        b"",
+    );
     fold.record(
         Path::new("y.png"),
         ChildKind::Binary { bytes: 20 },
         delta(20),
+        b"",
     );
-    fold.record(Path::new("s"), text(1), delta(1));
+    fold.record(Path::new("s"), text(1), delta(1), b"");
     assert_eq!(file_names(&fold.into_body(4)), ["t", "s", "y.png"]);
 }
 
@@ -115,8 +121,9 @@ fn empty_text_file_ranks_before_binary_files() {
         Path::new("x.bin"),
         ChildKind::Binary { bytes: 38 },
         delta(38),
+        b"",
     );
-    fold.record(Path::new("empty"), text(0), delta(0));
+    fold.record(Path::new("empty"), text(0), delta(0), b"");
     assert_eq!(file_names(&fold.into_body(2)), ["empty", "x.bin"]);
 }
 
@@ -199,7 +206,7 @@ fn unreadable_entries_count_in_their_group() {
     let files: Vec<String> = (1..=21).map(|i| format!("a/f{i:02}.ts")).collect();
     let mut fold = Fold::new(None);
     for path in &files {
-        fold.record(Path::new(path), text(2), delta(2));
+        fold.record(Path::new(path), text(2), delta(2), b"");
     }
     fold.fail(Path::new("a/b/locked.ts"));
     fold.fail(Path::new("root.ts"));
@@ -217,7 +224,41 @@ fn unreadable_entries_count_in_their_group() {
 #[test]
 fn unreadable_file_gets_no_file_line() {
     let mut fold = Fold::new(None);
-    fold.record(Path::new("ok.ts"), text(2), delta(2));
+    fold.record(Path::new("ok.ts"), text(2), delta(2), b"");
     fold.fail(Path::new("locked.ts"));
     assert_eq!(file_names(&fold.into_body(1)), ["ok.ts"]);
+}
+
+#[test]
+fn top_file_gets_its_meaningful_line() {
+    let validators = b"import ipaddress\nimport re\n\nfrom django.core.exceptions import (\n    ValidationError,\n)\n\nEMPTY_VALUES = (None, \"\", [], (), {})\n";
+    let mut fold = Fold::new(NonZeroUsize::new(1));
+    for (path, head) in [
+        ("a.py", &b"import os\nx = 1\n"[..]),
+        ("src/validators.py", &validators[..]),
+        ("b.rs", &b"//! B.\n"[..]),
+    ] {
+        let kind = ChildKind::Text {
+            count: Count::of(head),
+            hint: None,
+        };
+        fold.record(Path::new(path), kind, delta(head.len() as u64), head);
+    }
+    let Body::Files(files) = fold.into_body(3) else {
+        unreachable!("expected file lines");
+    };
+    let hints: Vec<_> = files
+        .iter()
+        .map(|c| (c.name.to_str().unwrap(), &c.kind))
+        .collect();
+    assert_eq!(
+        hints,
+        [(
+            "src/validators.py",
+            &ChildKind::Text {
+                count: Count::of(validators),
+                hint: Some(b"EMPTY_VALUES = (None, \"\", [], (), {})".to_vec()),
+            }
+        )]
+    );
 }

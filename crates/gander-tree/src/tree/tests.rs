@@ -39,20 +39,22 @@ fn names(listing: &Listing) -> Vec<&OsStr> {
 }
 
 #[test]
-fn hint_skips_blank_lines_and_leading_whitespace() {
-    assert_eq!(hint(b"\n\n  hello\n"), Some(&b"hello"[..]));
-    assert_eq!(hint(b"\t \n\t//! alpha  \nb"), Some(&b"//! alpha  "[..]));
-}
-
-#[test]
-fn hint_strips_trailing_cr() {
-    assert_eq!(hint(b"\r\n  a\r\nb\r\n"), Some(&b"a"[..]));
-}
-
-#[test]
-fn blank_only_input_has_no_hint() {
-    assert_eq!(hint(b"\n  \n"), None);
-    assert_eq!(hint(b""), None);
+fn direct_child_hint_is_its_meaningful_line() {
+    let mut tree = Tree::new("d".into());
+    tree.record(
+        Path::new("lib.rs"),
+        &file(b"// Copyright X\n\n//! Walks.\nuse a;\n"),
+    );
+    tree.record(Path::new("notes.txt"), &file(b"\r\n  import this \r\n"));
+    tree.record(Path::new("blank.txt"), &file(b"\n  \n"));
+    let listing = tree.into_listing();
+    let hint = |name| match child(&listing, name) {
+        ChildKind::Text { hint, .. } => hint,
+        kind => unreachable!("expected a text file, got {kind:?}"),
+    };
+    assert_eq!(hint("lib.rs"), Some(b"//! Walks.".to_vec()));
+    assert_eq!(hint("notes.txt"), Some(b"import this".to_vec()));
+    assert_eq!(hint("blank.txt"), None);
 }
 
 #[test]

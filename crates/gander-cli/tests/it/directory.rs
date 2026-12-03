@@ -3,7 +3,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::helpers::{BIN, arg, command, dir_with, gander, mixed, scratch, scratch_dir, text};
+use crate::helpers::{
+    BIN, VALIDATORS_PY, arg, command, dir_with, gander, mixed, scratch, scratch_dir, text,
+};
 
 /// Creates a fresh directory `name` holding `n` one-line files.
 fn big(name: &str, n: usize) -> PathBuf {
@@ -517,4 +519,30 @@ mod unix {
             )
         );
     }
+}
+
+#[test]
+fn file_hint_is_its_meaningful_line() {
+    let d = dir_with(
+        "dir-meaningful",
+        &[
+            ("validators.py", VALIDATORS_PY),
+            (
+                "lib.rs",
+                b"// Copyright 2024 Acme\n// Licensed under MIT\n\n//! Walks the tree.\nuse std::fs;\n",
+            ),
+            ("notes.txt", b"\n  import this\n"),
+        ],
+    );
+    let out = gander(&[arg(&d)], b"");
+    let row = |name: &str| {
+        text(&out.stdout)
+            .lines()
+            .find(|l| l.trim_start().starts_with(name))
+            .unwrap()
+            .to_owned()
+    };
+    assert!(row("validators.py").ends_with(r#" · EMPTY_VALUES = (None, "", [], (), {})"#));
+    assert!(row("lib.rs").ends_with(" · //! Walks the tree."));
+    assert!(row("notes.txt").ends_with(" · import this"));
 }

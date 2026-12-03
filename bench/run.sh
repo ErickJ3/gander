@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
-# Runs every task in tasks/ with and without the gander rules, plus one arm per RULES file and
-# a hook arm with HOOK=1, ROUNDS times, then prints the summary. README.md explains what is
-# isolated and why.
+# Runs every task of every target in tasks/ with and without the gander rules, plus one arm
+# per RULES file and a hook arm with HOOK=1, ROUNDS times, then prints the summary. README.md
+# explains what is isolated and why.
 set -eo pipefail
 
 bench=$(cd "$(dirname "$0")" && pwd)
 repo=$(dirname "$bench")
 rounds=${ROUNDS:-5}
 model=${MODEL:-claude-sonnet-5-5}
-target_url=https://github.com/rust-lang/rust-analyzer
-target_rev=03fcb77246f2568adb0e9b2fa60d19c6cc1686f4 # tag 2026-09-28, tasks/*.expect match it
 work=${BENCH_WORK:-/tmp/gander-bench}
 hook=${HOOK:-0}
 
@@ -82,16 +80,28 @@ for d in "${dirs[@]}"; do
   if [[ ! -x $d/gander ]]; then clean_path=${clean_path:+$clean_path:}$d; fi
 done
 
-src=$work/checkout
-if [[ $(git -C "$src" rev-parse HEAD 2> /dev/null) != "$target_rev" ]]; then
-  rm -rf "$src"
-  git init -q "$src"
-  git -C "$src" fetch -q --depth 1 "$target_url" "$target_rev"
-  git -C "$src" checkout -q FETCH_HEAD
-fi
+targets=()
+target_lines=
+for f in "$bench"/tasks/*/target; do
+  target=$(basename "$(dirname "$f")")
+  read -r url rev _ < "$f"
+  if [[ ! $rev =~ ^[0-9a-f]{40}$ ]]; then
+    echo "$f: expected '<url> <full commit hash>'" >&2
+    exit 1
+  fi
+  src=$work/checkouts/$target
+  if [[ $(git -C "$src" rev-parse HEAD 2> /dev/null) != "$rev" ]]; then
+    rm -rf "$src"
+    git init -q "$src"
+    git -C "$src" fetch -q --depth 1 "$url" "$rev"
+    git -C "$src" checkout -q FETCH_HEAD
+  fi
+  targets+=("$target")
+  target_lines+="target: $target $url @ $rev"$'\n'
+done
 
 out=$work/runs/$(date +%Y%m%d-%H%M%S)
-mkdir -p "$out"
+for target in "${targets[@]}"; do mkdir -p "$out/$target"; done
 # Each arm reads the copy, so editing a rules file mid-run changes nothing and the run keeps
 # the wording it measured.
 for i in "${!rules[@]}"; do
@@ -103,8 +113,7 @@ date: $(date -u +%FT%TZ)
 claude: $("$claude" --version)
 model: $model
 gander: $(git -C "$repo" describe --always --dirty)
-target: $target_url @ $target_rev
-rounds: $rounds
+${target_lines}rounds: $rounds
 rules: ${rules[*]##*/}
 hook: $hook
 system: ${SYSTEM##*/}
@@ -125,11 +134,11 @@ print(json.dumps({"hooks": {"PreToolUse": [hook]}}))' "$python" "$out/hook.py" >
 fi
 
 run() {
-  local task=$1 arm=$2 round=$3 rules=$4
-  local name=$task-$arm-$round
-  local dir=$work/sandbox/$name path=$clean_path settings=()
+  local target=$1 task=$2 arm=$3 round=$4 rules=$5
+  local log=$out/$target/$task-$arm-$round
+  local dir=$work/sandbox/$target-$task-$arm-$round path=$clean_path settings=()
   rm -rf "$dir"
-  cp -a "$src" "$dir"
+  cp -a "$work/checkouts/$target" "$dir"
   if [[ $arm != control ]]; then path=$work/bin:$path; fi
   if [[ -n $rules ]]; then
     cat "$rules" >> "$dir/CLAUDE.md"
@@ -139,24 +148,26 @@ run() {
   if [[ $arm == hook ]]; then settings=(--settings "$out/hook-settings.json"); fi
   (cd "$dir" && env -i "${env_keep[@]}" HOME="$home" CLAUDE_CONFIG_DIR="$home/.claude" \
     PATH="$path" SHELL="$shell" LANG=C.UTF-8 TERM=dumb CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
-    "${timeout[@]}" "$claude" -p "$(cat "$bench/tasks/$task.txt")" --model "$model" \
+    "${timeout[@]}" "$claude" -p "$(cat "$bench/tasks/$target/$task.txt")" --model "$model" \
     "${system[@]}" "${settings[@]}" --include-hook-events \
     --output-format stream-json --verbose --no-session-persistence --strict-mcp-config \
     --tools Bash,Read,Grep,Glob --allowedTools Bash,Read,Grep,Glob \
-    < /dev/null > "$out/$name.jsonl" 2> "$out/$name.err") ||
-    echo "$name failed, see $out/$name.err" >&2
+    < /dev/null > "$log.jsonl" 2> "$log.err") ||
+    echo "$target/$task-$arm-$round failed, see $log.err" >&2
   rm -rf "$dir"
 }
 
 # All arms of a task start together so they see the same API load.
 for round in $(seq "$rounds"); do
-  for f in "$bench"/tasks/*.txt; do
-    task=$(basename "$f" .txt)
-    run "$task" control "$round" &
-    run "$task" gander "$round" &
-    if [[ $hook == 1 ]]; then run "$task" hook "$round" & fi
-    for r in "${rules[@]}"; do
-      run "$task" "$(basename "$r" .md)" "$round" "$r" &
+  for target in "${targets[@]}"; do
+    for f in "$bench/tasks/$target"/*.txt; do
+      task=$(basename "$f" .txt)
+      run "$target" "$task" control "$round" &
+      run "$target" "$task" gander "$round" &
+      if [[ $hook == 1 ]]; then run "$target" "$task" hook "$round" & fi
+      for r in "${rules[@]}"; do
+        run "$target" "$task" "$(basename "$r" .md)" "$round" "$r" &
+      done
     done
   done
   wait

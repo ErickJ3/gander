@@ -93,11 +93,11 @@ otherwise.
 `control`, as a Markdown table, one group of rows per `<target>/<task>`. To summarize
 an earlier run again, pass its directory:
 `python3 bench/stats.py /tmp/gander-bench/runs/<stamp>`.
-A run directory holds `meta.txt`, with one `target:` line per target, and one directory per
-target with a `<task>-<arm>-<round>.jsonl` and `.err` per session, for example
-`rust-analyzer/overview-gander-1.jsonl`. Run directories from before targets were directories
-hold their logs at the top level; summarize them with `stats.py` from a commit before that
-change.
+A run directory holds `meta.txt`, with one `target:` line per target, and one directory
+per target with a `<task>-<arm>-<round>.jsonl` and `.err` per session, for example
+`rust-analyzer/overview-gander-1.jsonl`. Run directories from before targets were
+directories hold their logs at the top level; summarize them with `stats.py` from a commit
+before that change.
 
 - `input`: input tokens, cache reads and writes included.
 - `tool_kb`: tool output fed back to the model.

@@ -1,4 +1,4 @@
-"""Summarizes one bench run directory: medians per task and arm, and each arm vs control."""
+"""Summarizes one bench run directory: medians per target, task and arm, and each arm vs control."""
 
 import json
 import re
@@ -28,8 +28,7 @@ METRICS = [
 FORMAT = {"secs": ".1f", "cost": ".3f", "tool_kb": ".1f", "facts": "g"}
 
 
-def expected(task):
-    path = BENCH / "tasks" / f"{task}.expect"
+def expected(path):
     return [line for line in path.read_text().splitlines() if line] if path.exists() else []
 
 
@@ -101,18 +100,26 @@ def summarize(path, facts):
     }
 
 
+def collect(run_dir, tasks_dir=BENCH / "tasks"):
+    runs, facts = {}, {}
+    for path in sorted(run_dir.glob("*/*.jsonl")):
+        target = path.parent.name
+        task, *arm, _ = path.stem.split("-")
+        label = f"{target}/{task}"
+        if label not in facts:
+            facts[label] = expected(tasks_dir / target / f"{task}.expect")
+        row = summarize(path, facts[label])
+        if row is None:
+            print(f"skipped {target}/{path.name}: no result, see {path.with_suffix('.err').name}")
+            continue
+        runs.setdefault((label, "-".join(arm)), []).append(row)
+    return runs, facts
+
+
 def main():
     run_dir = Path(sys.argv[1])
     print((run_dir / "meta.txt").read_text())
-    runs = {}
-    for path in sorted(run_dir.glob("*.jsonl")):
-        task, *arm, _ = path.stem.split("-")
-        arm = "-".join(arm)
-        row = summarize(path, expected(task))
-        if row is None:
-            print(f"skipped {path.name}: no result, see {path.with_suffix('.err').name}")
-            continue
-        runs.setdefault((task, arm), []).append(row)
+    runs, facts = collect(run_dir)
 
     print("| task | arm | n | " + " | ".join(METRICS) + " |")
     print("|---" * (len(METRICS) + 3) + "|")
@@ -135,7 +142,7 @@ def main():
                 base = medians["control"][m]
                 deltas.append(f"{100 * (medians[arm][m] / base - 1):+.0f}%" if base else "-")
             print(f"| {task} | {arm} vs control | | " + " | ".join(deltas) + " |")
-    print("\nfacts matched out of: " + ", ".join(f"{task} {len(expected(task))}" for task in tasks))
+    print("\nfacts matched out of: " + ", ".join(f"{task} {len(facts[task])}" for task in tasks))
 
 
 if __name__ == "__main__":

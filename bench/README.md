@@ -27,10 +27,19 @@ Auth comes from `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` when set, else 
 
 ## What a run does
 
-- Target: [rust-analyzer](https://github.com/rust-lang/rust-analyzer) pinned to tag
-  `2026-09-28`, about 700k lines. It is a public stand-in for a large real repo.
-- Tasks: each `tasks/*.txt` prompt runs once per arm per round. All arms of a task
-  start together, so they see the same API load.
+- Targets: each directory in `tasks/` is one target, a public stand-in for a large real
+  repo. Its `target` file holds the repository URL and the full commit it is pinned to,
+  then an optional `# tag` comment. Next to it sit the target's prompts, `<task>.txt`, and
+  their facts, `<task>.expect`.
+  - `rust-analyzer`: [rust-analyzer](https://github.com/rust-lang/rust-analyzer) at tag
+    `2026-09-28`, about 700k lines of Rust.
+- Checkouts: each target is fetched once into `$BENCH_WORK/checkouts/<target>`, and again
+  when that checkout is at another commit. If the pinned commit cannot be fetched, the run
+  stops before any session starts. `$BENCH_WORK/checkout`, left by runs from before
+  targets were directories, is no longer read and can be deleted.
+- Tasks: every prompt of every target runs once per arm per round, in a fresh copy of
+  that target's checkout. All sessions of a round start together, so the arms of a task
+  see the same API load.
 - Arms: `control` has no rules and no `gander` on `PATH`. `gander` gets a `gander`
   built from this checkout, and `gander init` adds the rules to the target's
   `CLAUDE.md`, the same way a user installs them. Each file in `RULES` adds an arm
@@ -63,8 +72,14 @@ otherwise.
 ## Reading the output
 
 `stats.py` prints median values per task and arm, and each arm's delta against
-`control`, as a Markdown table. To summarize an earlier run again, pass its directory:
+`control`, as a Markdown table, one group of rows per `<target>/<task>`. To summarize
+an earlier run again, pass its directory:
 `python3 bench/stats.py /tmp/gander-bench/runs/<stamp>`.
+A run directory holds `meta.txt`, with one `target:` line per target, and one directory per
+target with a `<task>-<arm>-<round>.jsonl` and `.err` per session, for example
+`rust-analyzer/overview-gander-1.jsonl`. Run directories from before targets were directories
+hold their logs at the top level; summarize them with `stats.py` from a commit before that
+change.
 
 - `input`: input tokens, cache reads and writes included.
 - `tool_kb`: tool output fed back to the model.
@@ -74,9 +89,9 @@ otherwise.
 - `misuse`: `gander` piped into `head` or `tail`, which cuts its already capped output.
 - `explore`: `ls`, `find`, `tree`, `du`, `wc`, `file` and `cat` run as commands, the
   tools the rules replace. A pipe sink such as `| wc -l` and a heredoc do not count.
-- `facts`: how many regexes from `tasks/<task>.expect` the final answer matches. They
-  hold for the pinned commit. This is a coarse accuracy check, so read the answers
-  (the `result` event in each `.jsonl`) for the real one.
+- `facts`: how many regexes from `tasks/<target>/<task>.expect` the final answer
+  matches. They hold for the pinned commit. This is a coarse accuracy check, so read the
+  answers (the `result` event in each `.jsonl`) for the real one.
 
 Results move with the Claude Code version and the model, both recorded in `meta.txt`.
 Compare arms within one run, not across runs.

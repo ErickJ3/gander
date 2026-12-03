@@ -112,7 +112,15 @@ before that change.
   answers (the `result` event in each `.jsonl`) for the real one.
 
 Results move with the Claude Code version and the model, both recorded in `meta.txt`.
-Compare arms within one run, not across runs.
+Compare arms within one run first.
+
+## Recorded baselines
+
+`results/` holds recorded runs as `<YYYY-MM-DD>-<gander rev>.md`: the command, the run's
+`meta.txt` and the `stats.py` table. A later run compares with a baseline only when the
+Claude Code version, model, targets, tasks and arm settings (`RULES`, `HOOK`, `SYSTEM`)
+all match its `meta.txt`. Even then rounds are noisy, so a run's own `gander vs control`
+delta stays the main signal; the baseline shows whether the `gander` arm's numbers moved.
 
 ## Real sessions
 

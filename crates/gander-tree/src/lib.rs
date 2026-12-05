@@ -9,12 +9,14 @@
 #![forbid(unsafe_code)]
 
 mod listing;
+mod manifest;
 mod query;
 mod selection;
 mod tree;
 mod walk;
 
-pub use listing::{Body, Child, ChildKind, Group, Hidden, Listing, Totals};
+pub use gander_manifest::Package;
+pub use listing::{Body, Child, ChildKind, Group, Hidden, Listing, Purpose, Totals};
 pub use query::{Fold, Query};
 pub use selection::{GlobError, Selection};
 #[cfg(any(test, feature = "test-util"))]

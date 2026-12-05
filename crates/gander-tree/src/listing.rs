@@ -1,6 +1,7 @@
 //! The shape of a walked directory: totals, direct children, and query groups.
 
 use gander_count::Count;
+use gander_manifest::Package;
 use std::ffi::OsString;
 use std::ops::AddAssign;
 
@@ -35,8 +36,13 @@ impl AddAssign for Totals {
 /// What an entry in a directory summary's body is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChildKind {
-    /// A directory, with the totals of everything below it.
-    Dir(Totals),
+    /// A directory.
+    Dir {
+        /// The totals of everything below it.
+        totals: Totals,
+        /// What it is, when its own manifests or those below it say.
+        purpose: Option<Purpose>,
+    },
     /// A text file.
     Text {
         /// Its lines and bytes.
@@ -57,7 +63,7 @@ pub enum ChildKind {
 impl ChildKind {
     pub(crate) fn bytes(&self) -> u64 {
         match self {
-            Self::Dir(totals) => totals.bytes,
+            Self::Dir { totals, .. } => totals.bytes,
             Self::Text { count, .. } => count.bytes(),
             Self::Binary { bytes } => *bytes,
             Self::Unreadable => 0,
@@ -66,11 +72,20 @@ impl ChildKind {
 
     pub(crate) fn lines(&self) -> u64 {
         match self {
-            Self::Dir(totals) => totals.lines,
+            Self::Dir { totals, .. } => totals.lines,
             Self::Text { count, .. } => count.lines(),
             Self::Binary { .. } | Self::Unreadable => 0,
         }
     }
+}
+
+/// What a directory row says a directory is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Purpose {
+    /// The package described by the directory's own manifest.
+    Package(Package),
+    /// How many directories strictly below it hold a manifest; never zero.
+    Packages(u64),
 }
 
 /// An entry in a directory summary's body: a direct child, or a selected file in a query.
@@ -115,6 +130,11 @@ pub struct Listing {
     pub hidden: u64,
     /// The skipped direct children, names without a leading `.` first, each group by bytes.
     pub hidden_names: Vec<Hidden>,
+    /// The package described by the argument's own manifest.
+    pub about: Option<Package>,
+    /// The final component of the argument's resolved path, which `about`'s name is
+    /// compared with.
+    pub base_name: Option<String>,
 }
 
 /// A group line: the selected files below a directory, or directly in it.

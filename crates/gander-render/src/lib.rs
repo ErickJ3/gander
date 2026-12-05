@@ -299,7 +299,7 @@ fn rows(body: &Body) -> Vec<(String, String)> {
         Body::Children(children) => children
             .iter()
             .map(|c| {
-                let dir = matches!(c.kind, ChildKind::Dir(_));
+                let dir = matches!(c.kind, ChildKind::Dir { .. });
                 (entry_name(&c.name, dir), fields(&c.kind))
             })
             .collect(),
@@ -386,7 +386,7 @@ fn totals(t: Totals) -> String {
 
 fn fields(kind: &ChildKind) -> String {
     match kind {
-        ChildKind::Dir(t) => totals(*t),
+        ChildKind::Dir { totals: t, .. } => totals(*t),
         ChildKind::Text { count, hint } => {
             let lines = count.lines();
             let mut s = format!(

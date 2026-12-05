@@ -16,6 +16,13 @@ fn totals(files: u64, lines: u64, bytes: u64, unreadable: u64) -> Totals {
     }
 }
 
+fn dir(totals: Totals) -> ChildKind {
+    ChildKind::Dir {
+        totals,
+        purpose: None,
+    }
+}
+
 fn children(listing: &Listing) -> &[Child] {
     let Body::Children(children) = &listing.body else {
         unreachable!("expected child lines, got {:?}", listing.body);
@@ -138,8 +145,8 @@ fn nested_file_counts_in_its_top_level_child() {
     tree.record_dir(Path::new("empty"));
     let listing = tree.into_listing();
     assert_eq!(listing.totals, totals(2, 3, 14, 0));
-    assert_eq!(child(&listing, "sub"), ChildKind::Dir(totals(2, 3, 14, 0)));
-    assert_eq!(child(&listing, "empty"), ChildKind::Dir(Totals::default()));
+    assert_eq!(child(&listing, "sub"), dir(totals(2, 3, 14, 0)));
+    assert_eq!(child(&listing, "empty"), dir(Totals::default()));
     assert_eq!(children(&listing).len(), 2);
 }
 
@@ -151,7 +158,7 @@ fn binary_adds_files_and_bytes_but_not_lines() {
     let listing = tree.into_listing();
     assert_eq!(listing.totals, totals(2, 0, 6, 0));
     assert_eq!(child(&listing, "y.bin"), ChildKind::Binary { bytes: 3 });
-    assert_eq!(child(&listing, "sub"), ChildKind::Dir(totals(1, 0, 3, 0)));
+    assert_eq!(child(&listing, "sub"), dir(totals(1, 0, 3, 0)));
 }
 
 #[test]
@@ -166,11 +173,8 @@ fn fail_marks_root_and_child_unreadable() {
     tree.fail(Path::new(""));
     let listing = tree.into_listing();
     assert_eq!(listing.totals, totals(1, 1, 3, 4));
-    assert_eq!(
-        child(&listing, "locked"),
-        ChildKind::Dir(totals(0, 0, 0, 1))
-    );
-    assert_eq!(child(&listing, "sub"), ChildKind::Dir(totals(0, 0, 0, 1)));
+    assert_eq!(child(&listing, "locked"), dir(totals(0, 0, 0, 1)));
+    assert_eq!(child(&listing, "sub"), dir(totals(0, 0, 0, 1)));
     assert_eq!(child(&listing, "secret.txt"), ChildKind::Unreadable);
 }
 
@@ -261,4 +265,66 @@ fn query_keeps_totals_and_ignores_empty_directories() {
     };
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].name, "a/b.ts");
+}
+
+fn purpose(listing: &Listing, name: &str) -> Option<Purpose> {
+    let ChildKind::Dir { purpose, .. } = child(listing, name) else {
+        unreachable!("expected a directory named {name}");
+    };
+    purpose
+}
+
+#[test]
+fn directory_of_crates_counts_each_crate() {
+    let mut tree = Tree::new("r".into());
+    for i in 1..=7 {
+        tree.record(
+            Path::new(&format!("crates/c{i}/Cargo.toml")),
+            &file(b"[package]\n"),
+        );
+        tree.record(
+            Path::new(&format!("crates/c{i}/src/lib.rs")),
+            &file(b"//! c\n"),
+        );
+    }
+    assert_eq!(
+        purpose(&tree.into_listing(), "crates"),
+        Some(Purpose::Packages(7))
+    );
+}
+
+#[test]
+fn directory_holding_two_manifests_counts_once() {
+    let mut tree = Tree::new("r".into());
+    tree.record(Path::new("web/app/package.json"), &file(b"{}\n"));
+    tree.record(Path::new("web/app/pyproject.toml"), &file(b"[project]\n"));
+    assert_eq!(
+        purpose(&tree.into_listing(), "web"),
+        Some(Purpose::Packages(1))
+    );
+}
+
+#[test]
+fn own_manifest_is_not_counted() {
+    let mut tree = Tree::new("r".into());
+    tree.record(Path::new("a/Cargo.toml"), &file(b"[package]\n"));
+    tree.record(Path::new("a/src/lib.rs"), &file(b"//! a\n"));
+    tree.record(Path::new("Cargo.toml"), &file(b"[workspace]\n"));
+    assert_eq!(purpose(&tree.into_listing(), "a"), None);
+}
+
+#[test]
+fn package_outranks_the_count() {
+    let mut tree = Tree::new("r".into());
+    tree.record(Path::new("vite/package.json"), &file(b"{}\n"));
+    tree.record(Path::new("vite/fixtures/a/package.json"), &file(b"{}\n"));
+    let package = Package {
+        name: Some("vite".to_owned()),
+        description: "Build tool".to_owned(),
+    };
+    tree.describe_children(|name| (name == "vite").then(|| package.clone()));
+    assert_eq!(
+        purpose(&tree.into_listing(), "vite"),
+        Some(Purpose::Package(package))
+    );
 }

@@ -1,14 +1,15 @@
 //! Directory summaries: tree totals folded into one entry per direct child.
 
-use crate::listing::{Body, Child, ChildKind, Hidden, Listing, Totals};
+use crate::listing::{Body, Child, ChildKind, Hidden, Listing, Purpose, Totals};
 use crate::query::Fold;
 use gander_count::Count;
 use gander_detect::{WINDOW, is_binary, meaningful_line};
+use gander_manifest::{NAMES, Package};
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Bytes read per step.
 const BUF: usize = 64 * 1024;
@@ -84,6 +85,10 @@ pub struct Tree {
     entries: Entries,
     hidden: u64,
     hidden_names: Vec<Hidden>,
+    /// Per direct child, the directories strictly below it that hold a manifest.
+    manifest_dirs: BTreeMap<OsString, BTreeSet<PathBuf>>,
+    about: Option<Package>,
+    base_name: Option<String>,
 }
 
 #[derive(Debug)]
@@ -114,6 +119,9 @@ impl Tree {
             entries,
             hidden: 0,
             hidden_names: Vec::new(),
+            manifest_dirs: BTreeMap::new(),
+            about: None,
+            base_name: None,
         }
     }
 
@@ -155,6 +163,12 @@ impl Tree {
         };
         if nested {
             add_to_dir(children, name, delta);
+            if let Some(dir) = nested_manifest_dir(path) {
+                self.manifest_dirs
+                    .entry(name.to_owned())
+                    .or_default()
+                    .insert(dir.to_owned());
+            }
         } else {
             set_hint(&mut kind, path, &file.head);
             children.insert(name.to_owned(), kind);
@@ -189,7 +203,7 @@ impl Tree {
             return;
         };
         match children.get_mut(name) {
-            Some(ChildKind::Dir(totals)) => *totals += delta,
+            Some(ChildKind::Dir { totals, .. }) => *totals += delta,
             _ if nested => add_to_dir(children, name, delta),
             _ => {
                 children.insert(name.to_owned(), ChildKind::Unreadable);
@@ -197,13 +211,41 @@ impl Tree {
         }
     }
 
+    /// Sets the package of each direct-child directory that `package_of` finds one for.
+    /// Does nothing when the tree has a fold.
+    pub(crate) fn describe_children(
+        &mut self,
+        mut package_of: impl FnMut(&OsStr) -> Option<Package>,
+    ) {
+        let Entries::Children(children) = &mut self.entries else {
+            return;
+        };
+        for (name, kind) in children {
+            if let ChildKind::Dir { purpose, .. } = kind
+                && let Some(package) = package_of(name)
+            {
+                *purpose = Some(Purpose::Package(package));
+            }
+        }
+    }
+
+    /// Sets the argument's own package and the final component of its resolved path.
+    pub(crate) fn describe_root(&mut self, about: Option<Package>, base_name: Option<String>) {
+        self.about = about;
+        self.base_name = base_name;
+    }
+
     /// Returns the listing: the query body when a query is active, otherwise directories
-    /// first, then files, each by size descending, ties by name.
+    /// first, then files, each by size descending, ties by name. A directory without a
+    /// package of its own counts the directories below it that hold a manifest.
     #[must_use]
     pub fn into_listing(self) -> Listing {
         let body = match self.entries {
             Entries::Fold(fold) => fold.into_body(self.totals.files),
-            Entries::Children(children) => Body::Children(sorted(children)),
+            Entries::Children(mut children) => {
+                count_packages(&mut children, self.manifest_dirs);
+                Body::Children(sorted(children))
+            }
         };
         let mut hidden_names = self.hidden_names;
         hidden_names.sort_by(|a, b| {
@@ -216,15 +258,33 @@ impl Tree {
             body,
             hidden: self.hidden,
             hidden_names,
+            about: self.about,
+            base_name: self.base_name,
         }
     }
 }
 
 fn add_to_dir(children: &mut BTreeMap<OsString, ChildKind>, name: &OsStr, delta: Totals) {
-    match children.get_mut(name) {
-        Some(ChildKind::Dir(totals)) => *totals += delta,
-        _ => {
-            children.insert(name.to_owned(), ChildKind::Dir(delta));
+    if let Some(ChildKind::Dir { totals, .. }) = children.get_mut(name) {
+        *totals += delta;
+    } else {
+        let kind = ChildKind::Dir {
+            totals: delta,
+            purpose: None,
+        };
+        children.insert(name.to_owned(), kind);
+    }
+}
+
+/// Gives each directory without a package the number of directories below it that hold a
+/// manifest.
+fn count_packages(
+    children: &mut BTreeMap<OsString, ChildKind>,
+    manifest_dirs: BTreeMap<OsString, BTreeSet<PathBuf>>,
+) {
+    for (name, dirs) in manifest_dirs {
+        if let Some(ChildKind::Dir { purpose, .. }) = children.get_mut(&name) {
+            purpose.get_or_insert(Purpose::Packages(dirs.len() as u64));
         }
     }
 }
@@ -237,11 +297,27 @@ fn sorted(children: BTreeMap<OsString, ChildKind>) -> Vec<Child> {
     // BTreeMap order is by name, and the sort is stable, so ties stay by name.
     children.sort_by_key(|c| {
         (
-            !matches!(c.kind, ChildKind::Dir(_)),
+            !matches!(c.kind, ChildKind::Dir { .. }),
             Reverse(c.kind.bytes()),
         )
     });
     children
+}
+
+/// Returns the directory holding `path` when `path`, already known to lie below a direct
+/// child, is named like a manifest and is not in that child itself.
+// shortcut: counts directories holding a manifest file, so a virtual workspace `Cargo.toml` or
+// a tooling `package.json` counts as a package; parse them if the hint ever needs to be exact.
+fn nested_manifest_dir(path: &Path) -> Option<&Path> {
+    let manifest = path
+        .file_name()
+        .and_then(OsStr::to_str)
+        .is_some_and(|name| NAMES.contains(&name));
+    if manifest && path.components().count() > 2 {
+        path.parent()
+    } else {
+        None
+    }
 }
 
 /// Returns the direct child `path` belongs to and whether `path` lies below it, or `None`

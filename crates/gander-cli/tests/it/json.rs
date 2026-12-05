@@ -441,3 +441,63 @@ fn hint_is_the_meaningful_line() {
         r#"EMPTY_VALUES = (None, "", [], (), {})"#
     );
 }
+
+/// Returns the `--json` object of the directory `dir`.
+fn directory_object(dir: &Path) -> Value {
+    let out = gander(&["--json", arg(dir)], b"");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    objects(&out.stdout).remove(0)
+}
+
+fn child<'a>(object: &'a Value, name: &str) -> &'a Value {
+    object["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == name)
+        .unwrap()
+}
+
+#[test]
+fn described_child_has_description_and_package() {
+    let d = dir_with(
+        "json-purpose-described",
+        &[(
+            "count/Cargo.toml",
+            b"[package]\nname = \"count\"\ndescription = \"Line counting\"\n",
+        )],
+    );
+    let count = child(&directory_object(&d), "count").clone();
+    assert_eq!(count["description"], "Line counting");
+    assert_eq!(count["package"], "count");
+    assert!(count.get("packages").is_none());
+}
+
+#[test]
+fn counted_child_has_packages_and_no_description() {
+    let files: Vec<String> = (1..=7).map(|i| format!("crates/c{i}/Cargo.toml")).collect();
+    let files: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|p| (p.as_str(), &b"[package]\n"[..]))
+        .collect();
+    let d = dir_with("json-purpose-counted", &files);
+    let crates = child(&directory_object(&d), "crates").clone();
+    assert_eq!(crates["packages"], 7);
+    assert!(crates.get("description").is_none());
+    assert!(crates.get("package").is_none());
+}
+
+#[test]
+fn argument_has_description_and_package() {
+    let d = dir_with(
+        "json-purpose-argument",
+        &[(
+            "pyproject.toml",
+            b"[project]\nname = \"pydantic-ai\"\ndescription = \"AI Agent Framework\"\n",
+        )],
+    );
+    let object = directory_object(&d);
+    assert_eq!(object["description"], "AI Agent Framework");
+    assert_eq!(object["package"], "pydantic-ai");
+    assert_eq!(object["schema"], 1);
+}

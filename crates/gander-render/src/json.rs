@@ -3,7 +3,7 @@
 use crate::{Admitted, Budget, cut};
 use gander_detect::{Delimited, Delimiter, Format};
 use gander_summary::Summary;
-use gander_tree::{Body, ChildKind, Listing};
+use gander_tree::{Body, ChildKind, Listing, Package, Purpose};
 use serde::Serialize;
 use std::ffi::OsStr;
 use std::fmt::Write;
@@ -57,6 +57,10 @@ struct Directory<'a> {
     bytes: u64,
     unreadable: u64,
     hidden: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    package: Option<String>,
     /// `files` or `groups` when a query replaced the direct children.
     #[serde(skip_serializing_if = "Option::is_none")]
     view: Option<&'static str>,
@@ -80,6 +84,12 @@ enum Kind {
         lines: u64,
         bytes: u64,
         unreadable: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        description: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        package: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        packages: Option<u64>,
     },
     File {
         lines: u64,
@@ -178,6 +188,7 @@ pub fn directory(
     budget: &mut Budget,
 ) -> Admitted {
     let (view, children) = children(&listing.body, width);
+    let (description, package) = described(listing.about.as_ref(), width);
     let mut object = Directory {
         schema: SCHEMA,
         source: &listing.name,
@@ -189,6 +200,8 @@ pub fn directory(
         bytes: listing.totals.bytes,
         unreadable: listing.totals.unreadable,
         hidden: listing.hidden,
+        description,
+        package,
         view,
         children: Vec::new(),
         more: None,
@@ -258,12 +271,23 @@ fn children(body: &Body, width: usize) -> (Option<&'static str>, Vec<Child>) {
 
 fn kind(kind: &ChildKind, width: usize) -> Kind {
     match kind {
-        ChildKind::Dir { totals: t, .. } => Kind::Directory {
-            files: t.files,
-            lines: t.lines,
-            bytes: t.bytes,
-            unreadable: t.unreadable,
-        },
+        ChildKind::Dir { totals: t, purpose } => {
+            let (package, packages) = match purpose {
+                Some(Purpose::Package(package)) => (Some(package), None),
+                Some(Purpose::Packages(n)) => (None, Some(*n)),
+                None => (None, None),
+            };
+            let (description, package) = described(package, width);
+            Kind::Directory {
+                files: t.files,
+                lines: t.lines,
+                bytes: t.bytes,
+                unreadable: t.unreadable,
+                description,
+                package,
+                packages,
+            }
+        }
         ChildKind::Text { count, hint } => Kind::File {
             lines: count.lines(),
             bytes: count.bytes(),
@@ -274,6 +298,17 @@ fn kind(kind: &ChildKind, width: usize) -> Kind {
         ChildKind::Binary { bytes } => Kind::Binary { bytes: *bytes },
         ChildKind::Unreadable => Kind::Unreadable,
     }
+}
+
+/// Returns the `description` and `package` values of `package`, each cut to `width`.
+fn described(package: Option<&Package>, width: usize) -> (Option<String>, Option<String>) {
+    let Some(package) = package else {
+        return (None, None);
+    };
+    (
+        Some(cut(package.description.clone(), width)),
+        package.name.clone().map(|name| cut(name, width)),
+    )
 }
 
 /// Returns `value` as one line of compact JSON ending in `\n`.

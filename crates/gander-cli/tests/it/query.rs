@@ -475,3 +475,32 @@ mod unix {
         );
     }
 }
+
+/// A directory whose argument and child both have a package description.
+fn described(name: &str) -> PathBuf {
+    dir_with(
+        name,
+        &[
+            ("pyproject.toml", b"[project]\ndescription = \"Root\"\n"),
+            (
+                "count/Cargo.toml",
+                b"[package]\ndescription = \"Line counting\"\n",
+            ),
+            ("count/lib.rs", b"x\n"),
+        ],
+    )
+}
+
+#[test]
+fn query_rows_carry_no_description() {
+    let d = described("query-described");
+    for args in [
+        &["--top", "5"][..],
+        &["--glob", "*.rs"],
+        &["--glob", "count"],
+    ] {
+        let out = stdout(&d, args);
+        assert!(!out.contains("Line counting"), "{args:?}: {out}");
+        assert!(!out.contains("about:"), "{args:?}: {out}");
+    }
+}

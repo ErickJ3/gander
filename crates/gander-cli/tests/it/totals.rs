@@ -295,3 +295,18 @@ mod unix {
         );
     }
 }
+
+#[test]
+fn directory_with_a_package_prints_no_about_line() {
+    let p = dir_with(
+        "totals-about",
+        &[(
+            "pyproject.toml",
+            b"[project]\nname = \"p\"\ndescription = \"AI\"\n",
+        )],
+    );
+    assert_eq!(
+        totals(&[arg(&p)]),
+        format!("{}/ · 1 file · 3 lines · 40 B\n", arg(&p))
+    );
+}

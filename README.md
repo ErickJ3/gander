@@ -55,6 +55,16 @@ doc, else the first line of code past imports, license headers and directives;
 in Markdown the first `# ` heading or line of prose, in HTML the `<title>`. Any
 other file shows its first non-blank line.
 
+A subdirectory's line ends with what its own package manifest says it is: the
+`description` of its `Cargo.toml`, `pyproject.toml` or `package.json`, the first
+of them that has one, with Cargo's `description.workspace = true` read from the
+workspace root. The package name comes first (`NAME: description`) only when it
+differs from the directory name. A subdirectory with no description counts the
+directories below it that hold a manifest (`crates/ … · 8 packages`). The
+directory argument's own description is an `about:` line under the header.
+Only a description's first line is shown, cut to `--width` like any line; a
+manifest that cannot be read or parsed adds nothing.
+
 The walk skips hidden entries and anything matched by `.ignore` or `.gitignore`,
 and does not follow symlinks. The `… N hidden` footer counts what was skipped;
 name an entry to see it. A file with a NUL byte in its first 8 KiB is binary and
@@ -152,6 +162,10 @@ summary:
 
 In a directory object, a file's `hint` is the line its text row ends with,
 chosen as above, so it is not always line 1.
+A directory child adds `description` and `package` (the manifest's name, when
+it has one) when its row shows a description, or `packages` when it shows a
+count; the directory object adds `description` and `package` for its `about:`
+line. Absent values are left out.
 
 `schema` goes up only on breaking changes. Minor releases may add fields, never
 remove, rename or retype them.

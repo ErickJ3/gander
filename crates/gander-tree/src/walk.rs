@@ -1,6 +1,7 @@
 //! Walking a directory argument and reading each file it counts.
 
 use crate::listing::Hidden;
+use crate::manifest;
 use crate::query::{Fold, Query};
 use crate::tree::{self, Scanned, Tree};
 use ignore::{DirEntry, WalkBuilder, WalkState};
@@ -89,6 +90,9 @@ pub fn walk(root: &Path, query: &Query) -> io::Result<Walked> {
             .into_iter()
             .map(|(name, dir)| Hidden { name, dir }),
     );
+    if !query.is_active() {
+        manifest::describe(root, &mut walked.tree);
+    }
     Ok(walked)
 }
 

@@ -13,6 +13,7 @@ test-util = []
 [dependencies]
 gander-count.workspace = true
 gander-detect.workspace = true
+gander-manifest.workspace = true
 ignore.workspace = true
 log.workspace = true
 thiserror.workspace = true

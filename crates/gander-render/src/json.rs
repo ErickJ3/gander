@@ -244,7 +244,11 @@ fn children(body: &Body, width: usize) -> (Option<&'static str>, Vec<Child>) {
                         };
                         entry(&g.label(), kind)
                     } else {
-                        entry(&g.path, self::kind(&ChildKind::Dir(t), width))
+                        let kind = ChildKind::Dir {
+                            totals: t,
+                            purpose: None,
+                        };
+                        entry(&g.path, self::kind(&kind, width))
                     }
                 })
                 .collect(),
@@ -254,7 +258,7 @@ fn children(body: &Body, width: usize) -> (Option<&'static str>, Vec<Child>) {
 
 fn kind(kind: &ChildKind, width: usize) -> Kind {
     match kind {
-        ChildKind::Dir(t) => Kind::Directory {
+        ChildKind::Dir { totals: t, .. } => Kind::Directory {
             files: t.files,
             lines: t.lines,
             bytes: t.bytes,

@@ -218,6 +218,7 @@ version = "0.0.0"
 dependencies = [
  "gander-count",
  "gander-detect",
+ "gander-manifest",
  "ignore",
  "log",
  "thiserror",

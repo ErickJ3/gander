@@ -546,3 +546,144 @@ fn file_hint_is_its_meaningful_line() {
     assert!(row("lib.rs").ends_with(" · //! Walks the tree."));
     assert!(row("notes.txt").ends_with(" · import this"));
 }
+
+/// Runs `gander` with `args` in `cwd`, checking it exits 0 with empty stderr, and returns
+/// stdout.
+fn listed_in(cwd: Option<&Path>, args: &[&str]) -> String {
+    let mut command = command(BIN);
+    command.args(args);
+    if let Some(cwd) = cwd {
+        command.current_dir(cwd);
+    }
+    let out = command.output().unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(out.stderr.is_empty(), "{}", text(&out.stderr));
+    text(&out.stdout).to_owned()
+}
+
+/// Returns the row of `listing` for the directory `name`.
+fn dir_row<'a>(listing: &'a str, name: &str) -> &'a str {
+    let prefix = format!("  {name}/ ");
+    listing
+        .lines()
+        .find(|line| line.starts_with(&prefix))
+        .unwrap_or_else(|| unreachable!("no row for {name}/ in {listing}"))
+}
+
+#[test]
+fn crate_row_ends_with_its_description() {
+    let r = dir_with(
+        "dir-purpose-crate",
+        &[(
+            "crates/count/Cargo.toml",
+            b"[package]\nname = \"count\"\ndescription = \"Line counting\"\n",
+        )],
+    );
+    let out = listed_in(None, &[arg(&r.join("crates"))]);
+    assert!(
+        dir_row(&out, "count").ends_with(" B · Line counting"),
+        "{out}"
+    );
+}
+
+#[test]
+fn package_named_otherwise_shows_its_name() {
+    let r = dir_with(
+        "dir-purpose-name",
+        &[(
+            "examples/pyproject.toml",
+            b"[project]\nname = \"pydantic-ai-examples\"\ndescription = \"Examples\"\n",
+        )],
+    );
+    let out = listed_in(None, &[arg(&r)]);
+    assert!(
+        dir_row(&out, "examples").ends_with(" B · pydantic-ai-examples: Examples"),
+        "{out}"
+    );
+}
+
+#[test]
+fn directory_of_crates_counts_them() {
+    let files: Vec<String> = (1..=7).map(|i| format!("crates/c{i}/Cargo.toml")).collect();
+    let files: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|p| (p.as_str(), &b"[package]\nname = \"c\"\n"[..]))
+        .collect();
+    let r = dir_with("dir-purpose-count", &files);
+    let out = listed_in(None, &[arg(&r)]);
+    assert!(
+        dir_row(&out, "crates").ends_with(" B · 7 packages"),
+        "{out}"
+    );
+}
+
+#[test]
+fn ignored_manifests_do_not_count() {
+    let r = dir_with(
+        "dir-purpose-ignored",
+        &[
+            (".gitignore", b"node_modules\n"),
+            ("web/app/package.json", b"{}\n"),
+            ("web/node_modules/x/package.json", b"{}\n"),
+        ],
+    );
+    fs::create_dir(r.join(".git")).unwrap();
+    let out = listed_in(None, &[arg(&r)]);
+    assert!(dir_row(&out, "web").ends_with(" B · 1 package"), "{out}");
+}
+
+#[test]
+fn invalid_manifest_adds_nothing() {
+    let r = dir_with("dir-purpose-invalid", &[("a/Cargo.toml", b"[package")]);
+    let out = listed_in(None, &[arg(&r)]);
+    assert!(dir_row(&out, "a").ends_with(" · 8 B"), "{out}");
+}
+
+#[test]
+fn argument_description_is_the_about_line() {
+    let r = dir_with(
+        "dir-purpose-about/pydantic-ai",
+        &[(
+            "pyproject.toml",
+            b"[project]\nname = \"pydantic-ai\"\ndescription = \"AI Agent Framework\"\n",
+        )],
+    );
+    let out = listed_in(Some(&r), &["."]);
+    assert_eq!(
+        out.lines().nth(1),
+        Some("  about: AI Agent Framework"),
+        "{out}"
+    );
+}
+
+#[test]
+fn virtual_workspace_root_has_no_about_line() {
+    let r = dir_with(
+        "dir-purpose-virtual",
+        &[
+            ("Cargo.toml", b"[workspace]\nmembers = [\"a\"]\n"),
+            ("a/Cargo.toml", b"[package]\nname = \"a\"\n"),
+        ],
+    );
+    let out = listed_in(None, &[arg(&r)]);
+    assert!(!out.contains("about:"), "{out}");
+}
+
+#[test]
+fn inherited_description_listed_from_a_subdirectory() {
+    let r = dir_with(
+        "dir-purpose-inherit",
+        &[
+            (
+                "Cargo.toml",
+                b"[workspace]\n[workspace.package]\ndescription = \"Shared\"\n",
+            ),
+            (
+                "crates/a/Cargo.toml",
+                b"[package]\nname = \"a\"\ndescription.workspace = true\n",
+            ),
+        ],
+    );
+    let out = listed_in(Some(&r.join("crates")), &["."]);
+    assert!(dir_row(&out, "a").ends_with(" B · Shared"), "{out}");
+}

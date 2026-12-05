@@ -13,7 +13,7 @@ pub use budget::Budget;
 use gander_count::Count;
 use gander_detect::{Delimited, Delimiter, Format};
 use gander_summary::Summary;
-use gander_tree::{Body, ChildKind, Hidden, Listing, Totals};
+use gander_tree::{Body, ChildKind, Hidden, Listing, Package, Purpose, Totals};
 use std::ffi::OsStr;
 
 /// Renders a file summary: the [`header`] line, the `columns:` line of a table with a
@@ -212,8 +212,9 @@ pub enum Admitted {
 }
 
 /// Renders a directory summary: a header with tree totals, preceded by the `--glob` patterns
-/// in `glob` when given, one line per body entry cut to `width`, then the hidden entries
-/// footer, admitting each line against `budget`.
+/// in `glob` when given, the `about:` line when the argument has a package, one line per body
+/// entry, each cut to `width`, then the hidden entries footer, admitting each line against
+/// `budget`.
 ///
 /// The footer is written even when it does not fit, so a cut listing still says what it hid.
 pub fn directory(
@@ -233,18 +234,31 @@ pub fn directory(
         .max()
         .unwrap_or(0);
     let footer = hidden_footer(listing.hidden, &listing.hidden_names, width);
+    if let Some(about) = &listing.about {
+        let base_name = listing.base_name.as_deref().unwrap_or_default();
+        let line = cut(format!("  about: {}", described(about, base_name)), width) + "\n";
+        if !budget.admit(line.len()) {
+            return more_cut(out, rows.len(), footer);
+        }
+        out += &line;
+    }
     for (i, (name, fields)) in rows.iter().enumerate() {
         let mut line = cut(format!("  {name:<pad$}  {fields}"), width);
         line.push('\n');
         if !budget.admit(line.len()) {
-            let more = rows.len() - i;
-            out += &format!("  … +{} more (--max-output)\n", fmt_count(more as u64));
-            out += footer.as_deref().unwrap_or_default();
-            return Admitted::Cut(out);
+            return more_cut(out, rows.len() - i, footer);
         }
         out += &line;
     }
     end_with_footer(out, footer, budget)
+}
+
+/// Ends a listing the budget cut with the notice counting the `more` rows left out, then
+/// `footer`.
+fn more_cut(mut out: String, more: usize, footer: Option<String>) -> Admitted {
+    out += &format!("  … +{} more (--max-output)\n", fmt_count(more as u64));
+    out += footer.as_deref().unwrap_or_default();
+    Admitted::Cut(out)
 }
 
 /// Renders the totals of a directory summary: its header, with the `--glob` patterns in
@@ -300,12 +314,12 @@ fn rows(body: &Body) -> Vec<(String, String)> {
             .iter()
             .map(|c| {
                 let dir = matches!(c.kind, ChildKind::Dir { .. });
-                (entry_name(&c.name, dir), fields(&c.kind))
+                (entry_name(&c.name, dir), fields(&c.name, &c.kind))
             })
             .collect(),
         Body::Files(files) => files
             .iter()
-            .map(|c| (entry_name(&c.name, false), fields(&c.kind)))
+            .map(|c| (entry_name(&c.name, false), fields(&c.name, &c.kind)))
             .collect(),
         Body::Groups(groups) => groups
             .iter()
@@ -384,9 +398,24 @@ fn totals(t: Totals) -> String {
     s
 }
 
-fn fields(kind: &ChildKind) -> String {
+/// Returns the fields after the name of the entry `name`.
+fn fields(name: &OsStr, kind: &ChildKind) -> String {
     match kind {
-        ChildKind::Dir { totals: t, .. } => totals(*t),
+        ChildKind::Dir { totals: t, purpose } => {
+            let mut s = totals(*t);
+            match purpose {
+                Some(Purpose::Package(package)) => {
+                    s += " · ";
+                    s += &described(package, &name.to_string_lossy());
+                }
+                Some(Purpose::Packages(n)) => {
+                    let noun = if *n == 1 { "package" } else { "packages" };
+                    s += &format!(" · {} {noun}", fmt_count(*n));
+                }
+                None => {}
+            }
+            s
+        }
         ChildKind::Text { count, hint } => {
             let lines = count.lines();
             let mut s = format!(
@@ -404,6 +433,26 @@ fn fields(kind: &ChildKind) -> String {
         ChildKind::Binary { bytes } => format!("{} · binary", fmt_size(*bytes)),
         ChildKind::Unreadable => "unreadable".to_owned(),
     }
+}
+
+/// Returns `package`'s description escaped, prefixed with `NAME: ` when its name is not
+/// `dir_name`.
+fn described(package: &Package, dir_name: &str) -> String {
+    let text = match &package.name {
+        Some(name) if !same_name(name, dir_name) => format!("{name}: {}", package.description),
+        _ => package.description.clone(),
+    };
+    escape(text.as_bytes())
+}
+
+/// Returns whether a package name and a directory name match, ignoring ASCII case and treating
+/// `-`, `_` and `.` as equal.
+fn same_name(a: &str, b: &str) -> bool {
+    let fold = |c: char| match c {
+        '_' | '.' => '-',
+        c => c.to_ascii_lowercase(),
+    };
+    a.chars().map(fold).eq(b.chars().map(fold))
 }
 
 fn line_noun(n: u64) -> &'static str {

@@ -141,6 +141,140 @@ fn children_cut_with_more_notice() {
     assert!(!budget.admit(1));
 }
 
+fn package(name: Option<&str>, description: &str) -> Package {
+    Package {
+        name: name.map(str::to_owned),
+        description: description.to_owned(),
+    }
+}
+
+/// Returns a listing of `d` holding the directory `name` with one file, given `purpose`.
+fn purposed(name: &str, purpose: Purpose) -> Listing {
+    let mut d = listing("d", &[(&format!("{name}/f"), b"x")]);
+    let Body::Children(children) = &mut d.body else {
+        unreachable!("a listing without a query has child lines");
+    };
+    let ChildKind::Dir { purpose: slot, .. } = &mut children[0].kind else {
+        unreachable!("the only child is a directory");
+    };
+    *slot = Some(purpose);
+    d
+}
+
+fn dir_row(listing: &Listing, width: usize) -> String {
+    unlimited(listing, width).lines().nth(1).unwrap().to_owned()
+}
+
+#[test]
+fn directory_row_ends_with_its_description() {
+    let d = purposed(
+        "count",
+        Purpose::Package(package(Some("count"), "Line counting")),
+    );
+    assert_eq!(
+        dir_row(&d, 120),
+        "  count/  1 file · 1 line · 1 B · Line counting"
+    );
+}
+
+#[test]
+fn directory_row_names_a_package_named_otherwise() {
+    let d = purposed(
+        "examples",
+        Purpose::Package(package(Some("pydantic-ai-examples"), "Examples")),
+    );
+    assert_eq!(
+        dir_row(&d, 120),
+        "  examples/  1 file · 1 line · 1 B · pydantic-ai-examples: Examples"
+    );
+}
+
+#[test]
+fn package_name_matches_up_to_case_and_separators() {
+    for (name, dir) in [
+        ("pydantic-graph", "pydantic_graph"),
+        ("My.Pkg", "my-pkg"),
+        ("a_b", "A.B"),
+    ] {
+        let d = purposed(dir, Purpose::Package(package(Some(name), "Graphs")));
+        assert!(
+            dir_row(&d, 120).ends_with("1 B · Graphs"),
+            "{name} in {dir}"
+        );
+    }
+    let d = purposed("graph", Purpose::Package(package(Some("graphs"), "G")));
+    assert!(dir_row(&d, 120).ends_with("1 B · graphs: G"));
+}
+
+#[test]
+fn directory_row_counts_packages_below() {
+    let d = purposed("crates", Purpose::Packages(7));
+    assert_eq!(
+        dir_row(&d, 120),
+        "  crates/  1 file · 1 line · 1 B · 7 packages"
+    );
+    let d = purposed("web", Purpose::Packages(1));
+    assert_eq!(
+        dir_row(&d, 120),
+        "  web/  1 file · 1 line · 1 B · 1 package"
+    );
+}
+
+#[test]
+fn control_characters_in_description_escaped() {
+    let d = purposed("a", Purpose::Package(package(None, "Bell\u{7} here")));
+    assert_eq!(
+        dir_row(&d, 120),
+        "  a/  1 file · 1 line · 1 B · Bell\\u{7} here"
+    );
+}
+
+#[test]
+fn long_description_cut_to_width() {
+    let d = purposed("a", Purpose::Package(package(None, &"d".repeat(500))));
+    let row = dir_row(&d, 80);
+    assert_eq!(row.chars().count(), 80);
+    assert!(row.ends_with('…'), "{row:?}");
+}
+
+fn about(name: &str, base_name: &str) -> Listing {
+    let mut d = listing("d", &[("f", b"x")]);
+    d.about = Some(package(Some(name), "AI Agent Framework"));
+    d.base_name = Some(base_name.to_owned());
+    d
+}
+
+#[test]
+fn about_line_follows_the_header() {
+    assert_eq!(
+        unlimited(&about("pydantic-ai", "pydantic-ai"), 120),
+        "d/ · 1 file · 1 line · 1 B\n  about: AI Agent Framework\n  f  1 line · 1 B · x\n"
+    );
+    let text = unlimited(&about("pydantic-ai", "checkout"), 30);
+    assert_eq!(text.lines().nth(1), Some("  about: pydantic-ai: AI Agen…"));
+}
+
+#[test]
+fn about_line_that_does_not_fit_cuts_every_row() {
+    let d = about("p", "p");
+    let header = "d/ · 1 file · 1 line · 1 B\n";
+    let mut budget = Budget::new(NonZeroUsize::new(header.len() + 5));
+    assert_eq!(
+        directory(&d, None, 120, &mut budget),
+        Admitted::Cut(format!("{header}  … +1 more (--max-output)\n"))
+    );
+}
+
+#[test]
+fn totals_only_has_no_about_line() {
+    let Admitted::Complete(text) =
+        directory_header(&about("p", "p"), None, 120, &mut Budget::new(None))
+    else {
+        unreachable!("an unlimited budget admits every line");
+    };
+    assert_eq!(text, "d/ · 1 file · 1 line · 1 B\n");
+}
+
 fn hidden(name: &str, dir: bool) -> Hidden {
     Hidden {
         name: name.into(),

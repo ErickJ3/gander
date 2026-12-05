@@ -145,6 +145,8 @@ fn object_without_children_that_does_not_fit_is_skipped() {
         bytes: 29,
         unreadable: 0,
         hidden: 0,
+        description: None,
+        package: None,
         view: None,
         children: Vec::new(),
         more: None,
@@ -299,4 +301,69 @@ fn doc_object_only_when_the_text_has_a_doc_line() {
     )
     .unwrap();
     assert!(!file(&s, 80, false).contains("\"doc\""));
+}
+
+fn with_child_purpose(mut listing: Listing, purpose: Purpose) -> Listing {
+    let Body::Children(children) = &mut listing.body else {
+        unreachable!("a listing without a query has child lines");
+    };
+    let ChildKind::Dir { purpose: slot, .. } = &mut children[0].kind else {
+        unreachable!("the first child is a directory");
+    };
+    *slot = Some(purpose);
+    listing
+}
+
+fn count_package() -> Package {
+    Package {
+        name: Some("count".to_owned()),
+        description: "Line counting".to_owned(),
+    }
+}
+
+#[test]
+fn described_child_has_description_and_package() {
+    let d = listing("crates", &[("count/lib.rs", b"x\n")]);
+    let d = with_child_purpose(d, Purpose::Package(count_package()));
+    assert!(unlimited(&d, None).contains(
+        r#"{"name":"count","kind":"directory","files":1,"lines":1,"bytes":2,"unreadable":0,"description":"Line counting","package":"count"}"#
+    ));
+}
+
+#[test]
+fn counted_child_has_packages_and_no_description() {
+    let d = listing("r", &[("crates/a/lib.rs", b"x\n")]);
+    let d = with_child_purpose(d, Purpose::Packages(7));
+    assert!(unlimited(&d, None).contains(
+        r#"{"name":"crates","kind":"directory","files":1,"lines":1,"bytes":2,"unreadable":0,"packages":7}"#
+    ));
+}
+
+#[test]
+fn argument_fields_follow_hidden() {
+    let mut d = listing("p", &[("f", b"x\n")]);
+    d.about = Some(Package {
+        name: Some("pydantic-ai".to_owned()),
+        description: "AI Agent Framework".to_owned(),
+    });
+    assert!(unlimited(&d, None).contains(
+        r#""hidden":0,"description":"AI Agent Framework","package":"pydantic-ai","children""#
+    ));
+}
+
+#[test]
+fn description_without_name_has_no_package_and_is_cut() {
+    let d = listing("r", &[("a/f", b"x\n")]);
+    let package = Package {
+        name: None,
+        description: "d".repeat(20),
+    };
+    let d = with_child_purpose(d, Purpose::Package(package));
+    let Admitted::Complete(line) = directory(&d, None, 5, &mut Budget::new(None)) else {
+        unreachable!("an unlimited budget admits every child");
+    };
+    assert!(
+        line.contains(r#""unreadable":0,"description":"dddd…"}"#),
+        "{line}"
+    );
 }

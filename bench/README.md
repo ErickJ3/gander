@@ -99,13 +99,18 @@ Each prompt defines what it counts, and asks only for ranks with a clear gap to 
   `item` 18, `tests` 17. `hir-def`: `nameres` 17, `hir` 14. Counting every `crate::` path
   instead of only `use` items keeps both leaders. A line `grep` does not: rustfmt splits
   grouped imports over several lines, and `grep` then ranks `tests` first in `ide-completion`.
+  In `context.rs` the largest item is the `impl` at 530-743 (214 lines), just ahead of the
+  one at 746-948 (203 lines). The fact for 530 matches only when 530 comes before 746, so
+  an answer that names the runner-up first fails it.
 - `django/outline` and the last parts of `django/hubs`: CPython `ast` (3.11 or later, for
   `except*`); a definition spans its `FunctionDef` or `ClassDef`'s `lineno` to `end_lineno`,
   over the module's top-level body or one class body.
 - `django/hubs`: with CPython `ast`, every `Import` and `ImportFrom` anywhere in each file
   of `django/db/models/`, relative imports resolved against the file's package,
   `from pkg import name` counted for `pkg` and also for `pkg.name` when that is a module,
-  each file once, self-imports dropped. `expressions` 25, `fields` 22, then a tie at 15.
+  each file once, self-imports dropped, parent packages of a dotted name not counted.
+  `expressions` 25, `fields` 22, then a tie at 15. Counting parent packages too puts the
+  `django.db.models` package first, so the prompt rules them out.
   A `grep` for the module names in import lines gives 25 and 17, so the prompt asks for
   the first count only.
 

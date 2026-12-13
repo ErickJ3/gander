@@ -1,5 +1,5 @@
 models[./]expressions\b
-models[./]fields(?:/__init__\.py)?(?![\w/]|\.\w)
+models[./]fields(?:/__init__\.py|/)?(?![\w/]|\.\w)
 \b25\b
 BaseExpression
 \b174\b

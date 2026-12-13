@@ -2,5 +2,5 @@
 \b42\b
 \bnameres\b
 impl[^\n]*CompletionContext
-\b530\b
+^(?:(?!\b746\b)[\s\S])*\b530\b
 \b743\b

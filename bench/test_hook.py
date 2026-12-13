@@ -1,3 +1,7 @@
+import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -40,15 +44,33 @@ class Reminder(unittest.TestCase):
 
 
 class SessionStart(unittest.TestCase):
-    def test_adds_gander_output_from_the_session_cwd(self):
+    def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        gander = Path(tmp.name, "gander")
-        gander.write_text('#!/bin/sh\necho "$PWD $1"\n')
-        gander.chmod(0o755)
-        text = session_start(tmp.name, str(gander))
-        self.assertIn(f"{Path(tmp.name).resolve()} .", text)
+        self.cwd = tmp.name
+        self.gander = Path(tmp.name, "gander")
+        self.gander.write_text('#!/bin/sh\necho "$PWD $*"\n')
+        self.gander.chmod(0o755)
+
+    def test_adds_gander_output_from_the_session_cwd(self):
+        text = session_start(self.cwd, str(self.gander))
+        self.assertIn(f"{Path(self.cwd).resolve()} .", text)
+        self.assertIn("Output of `gander .`", text)
         self.assertIn("gander <dir>", text)
+
+    def test_start_arguments_select_the_context(self):
+        text = session_start(self.cwd, str(self.gander), "-s --max-output 500 .")
+        self.assertIn(f"{Path(self.cwd).resolve()} -s --max-output 500 .", text)
+        self.assertIn("Output of `gander -s --max-output 500 .`", text)
+
+    def test_hook_reads_start_arguments_from_the_environment(self):
+        event = json.dumps({"hook_event_name": "SessionStart", "cwd": self.cwd})
+        env = {**os.environ, "PATH": self.cwd, "GANDER_HOOK_START": "-s ."}
+        out = subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("hook.py"))],
+            input=event, capture_output=True, text=True, env=env, check=True,
+        ).stdout
+        self.assertIn("gander -s .", json.loads(out)["hookSpecificOutput"]["additionalContext"])
 
 
 if __name__ == "__main__":

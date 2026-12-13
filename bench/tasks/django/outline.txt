@@ -1,0 +1,5 @@
+Explore the project in the current directory. For each definition below, give the line of its `def` or `class` keyword and the last line of its body. I want to know:
+1. In the file that defines the class `QuerySet`: every top-level function (not a method) that spans more than 100 lines.
+2. In the file that defines the class `ModelForm`: the top-level class that spans the most lines.
+3. The method of the class `Model` in django/db/models/base.py that spans the most lines.
+Be concrete with file paths, names and line numbers. Do not modify files, build, or run tests.

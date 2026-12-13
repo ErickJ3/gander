@@ -1,0 +1,5 @@
+Explore the project in the current directory. Answer from the Cargo manifests of this workspace, counting only normal dependencies between workspace members (not dev- or build-dependencies; optional and platform-specific ones count), and name crates by package name. I want to know:
+1. Which members matched by the `members` list of the root Cargo.toml the crate `rust-analyzer` does not depend on, directly or indirectly.
+2. Which members sit on a dependency path from `ide-assists` to `test-utils`: every member that `ide-assists` depends on, directly or indirectly, and that itself depends on `test-utils`, directly or indirectly.
+3. How many workspace members `rust-analyzer` depends on, directly or indirectly.
+Be concrete with crate names and numbers. Do not modify files, build, or run tests.

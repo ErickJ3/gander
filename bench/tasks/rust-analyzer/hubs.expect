@@ -1,0 +1,6 @@
+\bcontext\b
+\b42\b
+\bnameres\b
+impl[^\n]*CompletionContext
+\b530\b
+\b743\b

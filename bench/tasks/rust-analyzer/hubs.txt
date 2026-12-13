@@ -1,0 +1,5 @@
+Explore the project in the current directory. A crate's top-level modules are the `mod` items of its src/lib.rs. Count a file as importing a module when a `use crate::...` item anywhere in the file names that module right after `crate::`, grouped imports such as `use crate::{a, b::c}` included; count each file once, and leave out the module's own files. I want to know:
+1. In the crate `ide-completion`, the top-level module that the most other .rs files under crates/ide-completion/src import, and how many files import it.
+2. The same module, without the count, for the crate `hir-def`.
+3. In the file that declares the module from question 1 (its `<name>.rs` or `<name>/mod.rs`), the top-level item that spans the most lines: what it is, the line of its first keyword, and the line of its closing brace.
+Be concrete with file paths, names and numbers. Do not modify files, build, or run tests.

@@ -68,19 +68,46 @@ Auth comes from `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` when set, else 
 
 ## Structure facts
 
-Each target's `structure` task asks for the modules most others depend on and for the
-first and last line of one named item. Its facts come from tools independent of `gander`,
-at the pinned commit, so recompute them the same way for a new pin. The prompt asks for as
-many modules as rank above the first tie, at most three.
+Three tasks ask what a structure feature of `gander` would show, each in several parts so
+that one `grep` or one script does not answer it:
 
-- `rust-analyzer`: hubs are the members under `crates/` that the most other members list
-  with `"kind": null` in `cargo metadata --no-deps --format-version 1`; the line span of
-  `cargo_to_crate_graph` comes from `syn`, with `proc-macro2`'s `span-locations` feature.
-- `django`: hubs are the modules under `django/` imported by the most other files of
-  `django/`, from CPython `ast` (3.11 or later, for `except*`), with relative imports
-  resolved, `from pkg import name` counted for `pkg` and also for `pkg.name` when `name` is
-  a submodule, and self-imports dropped; the line span of `ForeignKey` is the
-  `ClassDef`'s `lineno` and `end_lineno`.
+- `deps` (rust-analyzer): follow normal dependencies across the workspace's manifests.
+- `outline` (both targets): which definitions a file holds and their line ranges, in three
+  files.
+- `hubs` (both targets): which module of a crate or package the most other files import,
+  then a question about that module's own outline.
+
+Django has no `deps` task: it has one manifest and no workspace. Facts come from tools
+independent of `gander`, at the pinned commit, so recompute them the same way for a new pin.
+Each prompt defines what it counts, and asks only for ranks with a clear gap to the next.
+
+- `rust-analyzer/deps`: from `cargo metadata --no-deps --format-version 1`, keep the
+  dependencies with `"kind": null` whose name is a workspace member (optional and
+  `target`-specific ones included), and walk that graph. Members of the `members` globs
+  that `rust-analyzer` never reaches: `proc-macro-srv-cli`, `ungrammar`, `ungrammar2json`,
+  `xtask`. Members that `ide-assists` reaches and that reach `test-utils`: `ide-db` and
+  `test-fixture`. Members `rust-analyzer` reaches: 38 (37 without optional dependencies,
+  which is why the prompt counts them).
+- `rust-analyzer/outline` and the last part of `rust-analyzer/hubs`: `syn` with `full` and
+  `proc-macro2`'s `span-locations`; an item starts at its `fn` or `impl` token and ends at
+  the end of its span. Spans are compared over the top-level `Item`s of the file, or over
+  the `ImplItem::Fn`s of one `impl`.
+- `rust-analyzer/hubs`: with `syn`, the `mod` items of `src/lib.rs` are the top-level
+  modules; for every `.rs` file under `src/`, visit each `ItemUse`, take the identifier
+  right after `crate::` in every branch of its tree, and count the file once per module,
+  skipping the module's own `<name>.rs` and `<name>/`. `ide-completion`: `context` 42,
+  `item` 18, `tests` 17. `hir-def`: `nameres` 17, `hir` 14. Counting every `crate::` path
+  instead of only `use` items keeps both leaders. A line `grep` does not: rustfmt splits
+  grouped imports over several lines, and `grep` then ranks `tests` first in `ide-completion`.
+- `django/outline` and the last parts of `django/hubs`: CPython `ast` (3.11 or later, for
+  `except*`); a definition spans its `FunctionDef` or `ClassDef`'s `lineno` to `end_lineno`,
+  over the module's top-level body or one class body.
+- `django/hubs`: with CPython `ast`, every `Import` and `ImportFrom` anywhere in each file
+  of `django/db/models/`, relative imports resolved against the file's package,
+  `from pkg import name` counted for `pkg` and also for `pkg.name` when that is a module,
+  each file once, self-imports dropped. `expressions` 25, `fields` 22, then a tie at 15.
+  A `grep` for the module names in import lines gives 25 and 17, so the prompt asks for
+  the first count only.
 
 ## Isolation
 

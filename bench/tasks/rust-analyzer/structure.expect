@@ -1,6 +1,0 @@
-\bstdx(?![\w-])
-(?:crates/|`)span(?![\w-])
-(?:crates/|`)syntax(?![\w-])
-project-model/src/workspace\.rs
-\b1262\b
-\b1473\b

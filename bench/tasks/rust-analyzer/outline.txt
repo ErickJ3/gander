@@ -1,0 +1,5 @@
+Explore the project in the current directory. For each definition below, give the line of its first keyword (`fn` or `impl`) and the line of its closing brace. I want to know:
+1. In the file that defines the struct `FindUsages`: the top-level item that spans the most lines, and the method inside that item that spans the most lines.
+2. In crates/ide/src/inlay_hints.rs: every top-level function (not a method) that spans more than 50 lines.
+3. In crates/ide/src/navigation_target.rs: the top-level function (not a method) that spans the most lines.
+Be concrete with file paths, names and line numbers. Do not modify files, build, or run tests.

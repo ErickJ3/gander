@@ -65,6 +65,19 @@ directory argument's own description is an `about:` line under the header.
 Only a description's first line is shown, cut to `--width` like any line; a
 manifest that cannot be read or parsed adds nothing.
 
+A package that lists other packages of the repository as normal dependencies
+gets a `→` line under its row, naming them as paths relative to the listed
+directory (`→ base-db hir-def ../xtask`); the argument's own goes under its
+`about:` line. Cargo reads `path` dependencies and `workspace = true` entries
+whose workspace entry has a `path`; pnpm and npm workspaces resolve
+`dependencies`, `optionalDependencies` and `peerDependencies` by member name, or
+by a `file:` or `link:` path; uv reads the package's dependencies from
+`uv.lock`; Go modules resolve direct `require` lines to the module in the
+repository whose directory matches the path (`replace` is never read). Dev and
+build dependencies are left out. Names that do not fit `--width` are counted as
+`+N`. When the listing does not fit `--max-output` with these lines, every `→`
+line is dropped before any row.
+
 The walk skips hidden entries and anything matched by `.ignore` or `.gitignore`,
 and does not follow symlinks. The `… N hidden` footer counts what was skipped;
 name an entry to see it. A file with a NUL byte in its first 8 KiB is binary and
@@ -165,7 +178,9 @@ chosen as above, so it is not always line 1.
 A directory child adds `description` and `package` (the manifest's name, when
 it has one) when its row shows a description, or `packages` when it shows a
 count; the directory object adds `description` and `package` for its `about:`
-line. Absent values are left out.
+line. Both add `uses`, every path of their `→` line, uncut; when the object does
+not fit `--max-output` with them, every `uses` is dropped before any child.
+Absent values are left out.
 
 `schema` goes up only on breaking changes. Minor releases may add fields, never
 remove, rename or retype them.

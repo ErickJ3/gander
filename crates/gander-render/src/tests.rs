@@ -4,7 +4,7 @@ use super::*;
 use gander_summary::scan;
 use gander_tree::{Fold, Hidden, Tree};
 use std::num::NonZeroUsize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn listing(name: &str, files: &[(&str, &[u8])]) -> Listing {
     let mut tree = Tree::new(name.into());
@@ -273,6 +273,71 @@ fn totals_only_has_no_about_line() {
         unreachable!("an unlimited budget admits every line");
     };
     assert_eq!(text, "d/ · 1 file · 1 line · 1 B\n");
+}
+
+/// Returns a listing of `d` holding the directories `a` and `b`, one file each, `a` using
+/// each of `uses`.
+fn using(uses: &[&str]) -> Listing {
+    let mut d = listing("d", &[("a/f", b"xx"), ("b/f", b"x")]);
+    let Body::Children(children) = &mut d.body else {
+        unreachable!("a listing without a query has child lines");
+    };
+    let ChildKind::Dir { uses: slot, .. } = &mut children[0].kind else {
+        unreachable!("the first child is a directory");
+    };
+    *slot = uses.iter().map(PathBuf::from).collect();
+    d
+}
+
+#[test]
+fn package_using_others_gets_a_line_below_its_row() {
+    assert_eq!(
+        unlimited(&using(&["b", "../xtask"]), 120),
+        "d/ · 2 files · 2 lines · 3 B\n  a/  1 file · 1 line · 2 B\n      → b ../xtask\n  b/  1 file · 1 line · 1 B\n"
+    );
+}
+
+#[test]
+fn uses_line_keeps_whole_names_then_counts_the_rest() {
+    let d = using(&["base-db", "hir-def", "hir-expand", "intern"]);
+    let text = unlimited(&d, 30);
+    assert_eq!(text.lines().nth(2), Some("      → base-db hir-def +2"));
+    let text = unlimited(&d, 12);
+    assert_eq!(text.lines().nth(2), Some("      → +4"));
+}
+
+#[test]
+fn uses_line_escapes_control_characters() {
+    let text = unlimited(&using(&["b\u{1b}[0m"]), 120);
+    assert_eq!(text.lines().nth(2), Some("      → b\\u{1b}[0m"));
+}
+
+#[test]
+fn short_budget_drops_every_uses_line_before_any_row() {
+    let d = using(&["b"]);
+    let full = unlimited(&d, 120);
+    let without =
+        "d/ · 2 files · 2 lines · 3 B\n  a/  1 file · 1 line · 2 B\n  b/  1 file · 1 line · 1 B\n";
+    let mut budget = Budget::new(NonZeroUsize::new(full.len() - 1));
+    assert_eq!(
+        directory(&d, None, 120, &mut budget),
+        Admitted::Complete(without.to_owned())
+    );
+    let mut budget = Budget::new(NonZeroUsize::new(full.len()));
+    assert_eq!(
+        directory(&d, None, 120, &mut budget),
+        Admitted::Complete(full)
+    );
+}
+
+#[test]
+fn about_line_is_followed_by_the_argument_uses() {
+    let mut d = about("p", "p");
+    d.uses = vec![PathBuf::from("../core")];
+    assert_eq!(
+        unlimited(&d, 120),
+        "d/ · 1 file · 1 line · 1 B\n  about: AI Agent Framework\n         → ../core\n  f  1 line · 1 B · x\n"
+    );
 }
 
 fn hidden(name: &str, dir: bool) -> Hidden {

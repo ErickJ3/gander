@@ -1,5 +1,6 @@
 //! Every `--json` line: one compact object per summary, with no raw control characters.
 
+use crate::outline::{self, View};
 use crate::{Admitted, Budget, cut};
 use gander_detect::{Delimited, Delimiter, Format};
 use gander_summary::Summary;
@@ -30,6 +31,32 @@ struct File<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     doc: Option<Doc>,
     last: Vec<String>,
+    /// Present only when the text summary prints an `outline:` block.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    outline: Option<Outline>,
+}
+
+/// The rows the text `outline:` block shows, with the counts its first line gives.
+#[derive(Serialize)]
+struct Outline {
+    definitions: usize,
+    /// `all`, `top` (methods collapsed into counts) or `public` (private ones left out too).
+    view: &'static str,
+    entries: Vec<Entry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    private: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    more: Option<usize>,
+}
+
+#[derive(Serialize)]
+struct Entry {
+    line: usize,
+    end: usize,
+    depth: u8,
+    text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    methods: Option<usize>,
 }
 
 #[derive(Serialize)]
@@ -121,9 +148,10 @@ struct Skipped {
 }
 
 /// Renders the file object for a file, stdin, or passthrough summary; `partial` marks a
-/// passthrough cut short by a closed stdout.
+/// passthrough cut short by a closed stdout, and the outline is cut as [`crate::summary`]
+/// cuts it.
 #[must_use]
-pub fn file(s: &Summary, width: usize, partial: bool) -> String {
+pub fn file(s: &Summary, width: usize, partial: bool, outline_rows: Option<usize>) -> String {
     let samples = |lines: &[Vec<u8>]| -> Vec<String> {
         lines
             .iter()
@@ -150,7 +178,37 @@ pub fn file(s: &Summary, width: usize, partial: bool) -> String {
             text: cut(String::from_utf8_lossy(text).into_owned(), width),
         }),
         last: samples(&s.last),
+        outline: (!s.outline.is_empty()).then(|| outline_object(&s.outline, width, outline_rows)),
     })
+}
+
+fn outline_object(
+    definitions: &[gander_summary::Definition],
+    width: usize,
+    rows: Option<usize>,
+) -> Outline {
+    let shown = outline::shown(definitions, rows);
+    Outline {
+        definitions: shown.top,
+        view: match shown.view {
+            View::All => "all",
+            View::Top => "top",
+            View::Public => "public",
+        },
+        entries: shown
+            .rows
+            .iter()
+            .map(|(d, methods)| Entry {
+                line: d.line,
+                end: d.end,
+                depth: d.depth,
+                text: cut(String::from_utf8_lossy(&d.text).into_owned(), width),
+                methods: (*methods > 0).then_some(*methods),
+            })
+            .collect(),
+        private: (shown.view == View::Public).then_some(shown.private),
+        more: (shown.more > 0).then_some(shown.more),
+    }
 }
 
 fn format_id(format: &Format) -> Option<&'static str> {

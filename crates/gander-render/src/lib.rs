@@ -8,20 +8,26 @@
 
 mod budget;
 pub mod json;
+mod outline;
 
 pub use budget::Budget;
+
+/// Rows a file's outline shows under a `--max-output` limit before it collapses methods, then
+/// drops private definitions, then cuts the rest.
+pub const OUTLINE_ROWS: usize = 30;
 use gander_count::Count;
 use gander_detect::{Delimited, Delimiter, Format};
-use gander_summary::Summary;
+use gander_summary::{Definition, Summary};
 use gander_tree::{Body, ChildKind, Hidden, Listing, Package, Purpose, Totals};
 use std::ffi::OsStr;
 use std::path::PathBuf;
 
 /// Renders a file summary: the [`header`] line, the `columns:` line of a table with a
-/// header, then the first samples, the `doc:` line when the summary has one, and the last
-/// samples. Binary input is the header alone.
+/// header, then the first samples, the `doc:` line when the summary has one, the last
+/// samples, and the outline when the summary has one, cut to `outline_rows` rows unless that
+/// is `None`. Binary input is the header alone.
 #[must_use]
-pub fn summary(s: &Summary, width: usize) -> String {
+pub fn summary(s: &Summary, width: usize, outline_rows: Option<usize>) -> String {
     let mut out = header(s);
     if s.format == Format::Binary {
         return out;
@@ -43,6 +49,58 @@ pub fn summary(s: &Summary, width: usize) -> String {
         out += &format!("{:<pad$} {no}: {}\n", "doc:", clean(text, width));
     }
     samples(&mut out, "last:", &s.last);
+    out += &outline_block(&s.outline, width, outline_rows);
+    out
+}
+
+/// Renders the `outline:` line and one row per shown definition: `START-END`, then its text
+/// indented by depth and cut so a method count after it stays whole, then `… +N more` when
+/// the cap left rows out. The first line of an outline the cap changed ends in
+/// `(--max-output)`, the flag that lifts it. Returns nothing for an empty outline.
+fn outline_block(definitions: &[Definition], width: usize, rows: Option<usize>) -> String {
+    if definitions.is_empty() {
+        return String::new();
+    }
+    let shown = outline::shown(definitions, rows);
+    let noun = if shown.top == 1 {
+        "definition"
+    } else {
+        "definitions"
+    };
+    let mut out = format!("outline: {} top-level {noun}", fmt_count(shown.top as u64));
+    if shown.view != outline::View::All && shown.methods > 0 {
+        out += ", methods counted";
+    }
+    if shown.view == outline::View::Public {
+        out += &format!(
+            ", public only, {} private not shown",
+            fmt_count(shown.private as u64)
+        );
+    }
+    if shown.view != outline::View::All || shown.more > 0 {
+        out += " (--max-output)";
+    }
+    out.push('\n');
+    let ranges: Vec<String> = shown
+        .rows
+        .iter()
+        .map(|(d, _)| format!("{}-{}", d.line, d.end))
+        .collect();
+    let pad = ranges.iter().map(String::len).max().unwrap_or(0);
+    for ((definition, methods), range) in shown.rows.iter().zip(&ranges) {
+        let indent = "  ".repeat(usize::from(definition.depth));
+        let prefix = format!("  {range:<pad$}  {indent}");
+        let suffix = match methods {
+            0 => String::new(),
+            1 => " · 1 method".to_owned(),
+            n => format!(" · {} methods", fmt_count(*n as u64)),
+        };
+        let room = width.saturating_sub(prefix.chars().count() + suffix.chars().count());
+        out += &format!("{prefix}{}{suffix}\n", clean(&definition.text, room));
+    }
+    if shown.more > 0 {
+        out += &format!("  … +{} more\n", fmt_count(shown.more as u64));
+    }
     out
 }
 

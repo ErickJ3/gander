@@ -14,6 +14,7 @@ test-util = []
 gander-count.workspace = true
 gander-detect.workspace = true
 gander-manifest.workspace = true
+globset.workspace = true
 ignore.workspace = true
 log.workspace = true
 thiserror.workspace = true

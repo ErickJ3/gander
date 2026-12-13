@@ -16,6 +16,7 @@ gander-manifest = { path = "crates/gander-manifest" }
 gander-render = { path = "crates/gander-render" }
 gander-summary = { path = "crates/gander-summary" }
 gander-tree = { path = "crates/gander-tree" }
+globset = "0.4.20"
 ignore = "0.4.33"
 log = { version = "0.4", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }

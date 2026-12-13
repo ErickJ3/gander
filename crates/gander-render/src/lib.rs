@@ -401,7 +401,9 @@ fn totals(t: Totals) -> String {
 /// Returns the fields after the name of the entry `name`.
 fn fields(name: &OsStr, kind: &ChildKind) -> String {
     match kind {
-        ChildKind::Dir { totals: t, purpose } => {
+        ChildKind::Dir {
+            totals: t, purpose, ..
+        } => {
             let mut s = totals(*t);
             match purpose {
                 Some(Purpose::Package(package)) => {

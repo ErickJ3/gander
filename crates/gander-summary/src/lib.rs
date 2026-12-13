@@ -2,12 +2,13 @@
 //!
 //! Owns [`Summary`], built by [`scan`] from a reader or by a [`Sampler`] fed chunk by chunk.
 //! It reads what it is handed and opens nothing, knows nothing of directories, and builds no
-//! text. It sits on `gander-count` and `gander-detect`; `gander-render` and `gander-cli` sit
-//! above it.
+//! text. It sits on `gander-count`, `gander-detect` and `gander-code`; `gander-render` and
+//! `gander-cli` sit above it.
 #![forbid(unsafe_code)]
 
 use gander_count::Count;
-use gander_detect::{Format, Kind};
+use gander_code::Kind;
+use gander_detect::Format;
 use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::io::{self, Read};
@@ -177,7 +178,7 @@ fn doc_line(source: &str, head: &[u8]) -> Option<(usize, Vec<u8>)> {
         .extension()
         .and_then(OsStr::to_str)
         .unwrap_or("");
-    let line = gander_detect::meaningful_line(ext, head)?;
+    let line = gander_code::meaningful_line(ext, head)?;
     (matches!(line.kind, Kind::Generated | Kind::Doc) && line.number > 1)
         .then(|| (line.number, line.text.to_vec()))
 }

@@ -2,8 +2,9 @@
 
 use crate::listing::{Body, Child, ChildKind, Hidden, Listing, Purpose, Totals};
 use crate::query::Fold;
+use gander_code::meaningful_line;
 use gander_count::Count;
-use gander_detect::{WINDOW, is_binary, meaningful_line};
+use gander_detect::{WINDOW, is_binary};
 use gander_manifest::{NAMES, Package};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};

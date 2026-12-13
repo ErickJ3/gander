@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+gander-code.workspace = true
 gander-count.workspace = true
 gander-detect.workspace = true
 

@@ -1,24 +1,22 @@
 //! Format detection: what an input holds, judged from its first [`WINDOW`] bytes only.
 //!
 //! The entry point is [`detect`]; [`is_binary`] serves callers that need only the binary
-//! check, and [`meaningful_line`] picks the line that says what a source file is. Detection returns data and never text; the renderers choose labels and ids. This crate
-//! does no IO, knows nothing of counting, walking or rendering, and depends only on `serde`
-//! and `serde_json` to validate JSON. `gander-summary`, `gander-tree` and `gander-render` sit
-//! above it.
+//! check. Detection returns data and never text; the renderers choose labels and ids. This
+//! crate does no IO, knows nothing of counting, walking or rendering, and depends only on
+//! `serde` and `serde_json` to validate JSON. `gander-code`, `gander-summary`, `gander-tree`
+//! and `gander-render` sit above it.
 #![forbid(unsafe_code)]
 
 mod delimited;
 mod document;
-mod lang;
 mod log;
 mod table;
-
-pub use lang::{Kind, Line, meaningful_line};
 
 /// Bytes at the start of an input that detection and the binary check look at.
 pub const WINDOW: usize = 8 * 1024;
 
-const BOM: &[u8] = b"\xef\xbb\xbf";
+/// The UTF-8 byte order mark, skipped wherever an input's first line is read.
+pub const BOM: &[u8] = b"\xef\xbb\xbf";
 
 /// What an input holds. `Text` is also the format of an input that was not detected.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

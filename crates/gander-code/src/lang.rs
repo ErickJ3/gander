@@ -1,7 +1,7 @@
 //! The first meaningful line of a source file: the line that says what the file is, chosen by
 //! its extension from its first [`WINDOW`] bytes.
 
-use crate::WINDOW;
+use gander_detect::{BOM, WINDOW};
 
 /// Where the chosen line came from, best first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,7 +121,7 @@ const SHELL: Lang = Lang {
 /// # Examples
 ///
 /// ```
-/// use gander_detect::{Kind, meaningful_line};
+/// use gander_code::{Kind, meaningful_line};
 ///
 /// let line = meaningful_line("rs", b"// Copyright X\n\n//! Walks the tree.\nuse std::fs;\n");
 /// assert_eq!(line.map(|l| (l.kind, l.number, l.text)), Some((Kind::Doc, 3, &b"//! Walks the tree."[..])));
@@ -129,7 +129,7 @@ const SHELL: Lang = Lang {
 #[must_use]
 pub fn meaningful_line<'a>(ext: &str, head: &'a [u8]) -> Option<Line<'a>> {
     let head = &head[..head.len().min(WINDOW)];
-    let head = head.strip_prefix(crate::BOM).unwrap_or(head);
+    let head = head.strip_prefix(BOM).unwrap_or(head);
     let found = match ext {
         "rs" => scan(head, &RUST),
         "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts" => scan(head, &JS),

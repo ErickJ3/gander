@@ -165,6 +165,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "gander-code"
+version = "0.0.0"
+dependencies = [
+ "gander-detect",
+]
+
+[[package]]
 name = "gander-count"
 version = "0.0.0"
 
@@ -208,6 +215,7 @@ dependencies = [
 name = "gander-summary"
 version = "0.0.0"
 dependencies = [
+ "gander-code",
  "gander-count",
  "gander-detect",
 ]
@@ -216,6 +224,7 @@ dependencies = [
 name = "gander-tree"
 version = "0.0.0"
 dependencies = [
+ "gander-code",
  "gander-count",
  "gander-detect",
  "gander-manifest",

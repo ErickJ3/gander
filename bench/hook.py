@@ -1,11 +1,13 @@
 """Claude Code hook that steers the agent to gander, never blocks.
 
 On SessionStart it adds `gander .`'s output to the context, so the agent starts from it instead
-of an opening round of ls, du and find. On PreToolUse for Bash it reminds the agent to use
+of an opening round of ls, du and find. GANDER_HOOK_START replaces the arguments (default `.`),
+for example `-s .` or `--max-output 2000 .`. On PreToolUse for Bash it reminds the agent to use
 gander for the same commands `stats.py` counts as `explore`, except a `cat` of a small file.
 """
 
 import json
+import os
 import re
 import shlex
 import shutil
@@ -16,6 +18,7 @@ from pathlib import Path
 from stats import CAT, HEREDOC, LIST
 
 MAX_LINES = 200
+START_ARGS = "."
 CAT_ARGS = re.compile(r"[^|;&>\n]*")
 
 
@@ -55,12 +58,13 @@ def reminder(command, cwd):
     return "\n".join(lines) or None
 
 
-def session_start(cwd, gander):
+def session_start(cwd, gander, args=START_ARGS):
+    arguments = shlex.split(args)
     listing = subprocess.run(
-        [gander, "."], cwd=cwd, capture_output=True, text=True, timeout=10, check=True
+        [gander, *arguments], cwd=cwd, capture_output=True, text=True, timeout=10, check=True
     ).stdout
     return (
-        "Output of `gander .` in the project root, run at session start:\n\n"
+        f"Output of `gander {args}` in the project root, run at session start:\n\n"
         f"{listing}\nStart from it. Explore deeper with `gander <dir>` and count with `gander -s`"
         " instead of ls, find, tree, du, wc or file."
     )
@@ -72,7 +76,8 @@ def main():
         name = event.get("hook_event_name")
         if name == "SessionStart":
             gander = shutil.which("gander")
-            text = session_start(event["cwd"], gander) if gander else None
+            start_args = os.environ.get("GANDER_HOOK_START") or START_ARGS
+            text = session_start(event["cwd"], gander, start_args) if gander else None
         elif name == "PreToolUse" and event.get("tool_name") == "Bash":
             text = reminder(event["tool_input"]["command"], event["cwd"])
         else:

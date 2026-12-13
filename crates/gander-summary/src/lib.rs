@@ -6,8 +6,9 @@
 //! `gander-cli` sit above it.
 #![forbid(unsafe_code)]
 
+pub use gander_code::Definition;
+use gander_code::{Kind, Language, Outline};
 use gander_count::Count;
-use gander_code::Kind;
 use gander_detect::Format;
 use std::collections::VecDeque;
 use std::ffi::OsStr;
@@ -34,10 +35,15 @@ pub struct Summary {
     /// The 1-based number and text of the generated marker or module doc that says what the
     /// input is, when samples are on and that line is not line 1.
     pub doc: Option<(usize, Vec<u8>)>,
+    /// The definitions of a source file in a language [`gander_code`] knows, in the order they
+    /// start, when samples are on; empty otherwise.
+    pub outline: Vec<Definition>,
 }
 
 /// Reads `r` to the end, counting lines and bytes, detecting the format when `detect` is set,
 /// and keeping up to `n` sample lines from each end. First and last samples never overlap.
+/// With samples on, a source file whose extension names a known language also gets its
+/// outline.
 ///
 /// # Errors
 ///
@@ -57,6 +63,9 @@ pub struct Summary {
 pub fn scan(source: String, mut r: impl Read, n: usize, detect: bool) -> io::Result<Summary> {
     let mut buf = vec![0; WINDOW];
     let mut sampler = Sampler::new(n, detect);
+    if n > 0 {
+        sampler.outline = Language::from_extension(extension(&source)).map(Outline::new);
+    }
     loop {
         match r.read(&mut buf) {
             Ok(0) => break,
@@ -78,6 +87,7 @@ pub struct Sampler {
     // Tail window instead of seeking: counting reads everything anyway.
     // Seek to the end for regular files once the estimate mode lands.
     tail: VecDeque<u8>,
+    outline: Option<Outline>,
 }
 
 impl Sampler {
@@ -91,12 +101,16 @@ impl Sampler {
             count: Count::default(),
             head: Vec::new(),
             tail: VecDeque::new(),
+            outline: None,
         }
     }
 
     /// Adds the next chunk of input.
     pub fn feed(&mut self, chunk: &[u8]) {
         self.count.feed(chunk);
+        if let Some(outline) = &mut self.outline {
+            outline.feed(chunk);
+        }
         let room = self.head_size().saturating_sub(self.head.len());
         self.head.extend_from_slice(&chunk[..chunk.len().min(room)]);
         if self.n == 0 {
@@ -122,8 +136,8 @@ impl Sampler {
         self.count
     }
 
-    /// Returns the summary of everything fed, named `source`. Binary input gets no samples,
-    /// and a CSV or TSV header row is never one.
+    /// Returns the summary of everything fed, named `source`. Binary input gets no samples and
+    /// no outline, and a CSV or TSV header row is never a sample.
     #[must_use]
     pub fn finish(mut self, source: String) -> Summary {
         let format = if self.detect {
@@ -155,6 +169,10 @@ impl Sampler {
         } else {
             None
         };
+        let outline = match self.outline {
+            Some(outline) if format != Format::Binary => outline.finish(),
+            _ => Vec::new(),
+        };
         Summary {
             source,
             count: self.count,
@@ -162,6 +180,7 @@ impl Sampler {
             first,
             last,
             doc,
+            outline,
         }
     }
 }
@@ -174,13 +193,16 @@ fn doc_line(source: &str, head: &[u8]) -> Option<(usize, Vec<u8>)> {
     if gander_detect::is_binary(head) {
         return None;
     }
-    let ext = Path::new(source)
-        .extension()
-        .and_then(OsStr::to_str)
-        .unwrap_or("");
-    let line = gander_code::meaningful_line(ext, head)?;
+    let line = gander_code::meaningful_line(extension(source), head)?;
     (matches!(line.kind, Kind::Generated | Kind::Doc) && line.number > 1)
         .then(|| (line.number, line.text.to_vec()))
+}
+
+fn extension(source: &str) -> &str {
+    Path::new(source)
+        .extension()
+        .and_then(OsStr::to_str)
+        .unwrap_or("")
 }
 
 /// Tracks the last complete line of an input fed in chunks, keeping at most `cap` bytes of it.
@@ -426,6 +448,33 @@ mod tests {
         assert!(sampler.tail.is_empty());
         let s = sampler.finish("t".into());
         assert!(s.first.is_empty() && s.last.is_empty());
+    }
+
+    #[test]
+    fn source_file_with_samples_gets_its_outline() {
+        let src = b"fn a() {\n}\nfn b() {}\n";
+        let s = scan("lib.rs".into(), &src[..], 1, true).unwrap();
+        let ranges: Vec<_> = s.outline.iter().map(|d| (d.line, d.end)).collect();
+        assert_eq!(ranges, [(1, 2), (3, 3)]);
+        assert!(
+            scan("lib.rs".into(), &src[..], 0, true)
+                .unwrap()
+                .outline
+                .is_empty()
+        );
+        assert!(
+            scan("lib.txt".into(), &src[..], 1, true)
+                .unwrap()
+                .outline
+                .is_empty()
+        );
+        let binary = b"fn a() {}\n\0";
+        assert!(
+            scan("lib.rs".into(), &binary[..], 1, true)
+                .unwrap()
+                .outline
+                .is_empty()
+        );
     }
 
     fn last(input: &[u8], cap: usize) -> Option<Vec<u8>> {

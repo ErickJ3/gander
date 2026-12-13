@@ -1,4 +1,0 @@
-Explore the project in the current directory. I want to know:
-1. The three crates under crates/ that the most other crates of this Cargo workspace list as a normal dependency (not a dev- or build-dependency).
-2. Where the function `cargo_to_crate_graph` is defined: its file, the line of its `fn` keyword, and the line of its closing brace.
-Be concrete with file paths and numbers. Do not modify files, build, or run tests.

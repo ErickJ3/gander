@@ -15,6 +15,7 @@ use gander_detect::{Delimited, Delimiter, Format};
 use gander_summary::Summary;
 use gander_tree::{Body, ChildKind, Hidden, Listing, Package, Purpose, Totals};
 use std::ffi::OsStr;
+use std::path::PathBuf;
 
 /// Renders a file summary: the [`header`] line, the `columns:` line of a table with a
 /// header, then the first samples, the `doc:` line when the summary has one, and the last
@@ -214,7 +215,8 @@ pub enum Admitted {
 /// Renders a directory summary: a header with tree totals, preceded by the `--glob` patterns
 /// in `glob` when given, the `about:` line when the argument has a package, one line per body
 /// entry, each cut to `width`, then the hidden entries footer, admitting each line against
-/// `budget`.
+/// `budget`. A package that uses other packages of the repository gets a `→` line below its
+/// own, when every line of the listing fits `budget` with them; otherwise none gets one.
 ///
 /// The footer is written even when it does not fit, so a cut listing still says what it hid.
 pub fn directory(
@@ -230,27 +232,82 @@ pub fn directory(
     let rows = rows(&listing.body);
     let pad = rows
         .iter()
-        .map(|(n, _)| n.chars().count())
+        .map(|(n, ..)| n.chars().count())
         .max()
         .unwrap_or(0);
     let footer = hidden_footer(listing.hidden, &listing.hidden_names, width);
-    if let Some(about) = &listing.about {
+    let about = listing.about.as_ref().map(|about| {
         let base_name = listing.base_name.as_deref().unwrap_or_default();
         let line = cut(format!("  about: {}", described(about, base_name)), width) + "\n";
-        if !budget.admit(line.len()) {
+        (line, uses_line(&listing.uses, "  about: ".len(), width))
+    });
+    let lines: Vec<(String, Option<String>)> = rows
+        .iter()
+        .map(|(name, fields, uses)| {
+            let line = cut(format!("  {name:<pad$}  {fields}"), width) + "\n";
+            (line, uses_line(uses, pad + 4, width))
+        })
+        .collect();
+    let with_uses: usize = about
+        .iter()
+        .chain(&lines)
+        .map(|(line, uses)| line.len() + uses.as_ref().map_or(0, String::len))
+        .sum::<usize>()
+        + footer.as_ref().map_or(0, String::len);
+    let show_uses = budget.fits(with_uses);
+    let with_uses = |(line, uses): &(String, Option<String>)| match uses {
+        Some(uses) if show_uses => format!("{line}{uses}"),
+        _ => line.clone(),
+    };
+    if let Some(about) = &about {
+        let lines = with_uses(about);
+        if !budget.admit(lines.len()) {
             return more_cut(out, rows.len(), footer);
         }
-        out += &line;
+        out += &lines;
     }
-    for (i, (name, fields)) in rows.iter().enumerate() {
-        let mut line = cut(format!("  {name:<pad$}  {fields}"), width);
-        line.push('\n');
-        if !budget.admit(line.len()) {
+    for (i, row) in lines.iter().enumerate() {
+        let lines = with_uses(row);
+        if !budget.admit(lines.len()) {
             return more_cut(out, rows.len() - i, footer);
         }
-        out += &line;
+        out += &lines;
     }
     end_with_footer(out, footer, budget)
+}
+
+/// Returns the `→` line naming `uses`, indented by `indent` spaces, or `None` when there are
+/// none.
+///
+/// Names are kept whole and added in order while the line, with the ` +K` it then needs, fits
+/// `width`; the first that does not fit stops the list.
+fn uses_line(uses: &[PathBuf], indent: usize, width: usize) -> Option<String> {
+    if uses.is_empty() {
+        return None;
+    }
+    let mut line = format!("{:indent$}→", "");
+    let mut shown = 0;
+    for (i, path) in uses.iter().enumerate() {
+        let name = escape(path.as_os_str().as_encoded_bytes());
+        let rest = uses.len() - i - 1;
+        let suffix = if rest == 0 {
+            String::new()
+        } else {
+            format!(" +{}", fmt_count(rest as u64))
+        };
+        if line.chars().count() + 1 + name.chars().count() + suffix.chars().count() > width {
+            break;
+        }
+        line.push(' ');
+        line += &name;
+        shown += 1;
+    }
+    if shown < uses.len() {
+        line += &format!(" +{}", fmt_count((uses.len() - shown) as u64));
+    }
+    let mut line = cut(line, width);
+    line.push('\n');
+    Some(line)
 }
 
 /// Ends a listing the budget cut with the notice counting the `more` rows left out, then
@@ -307,23 +364,38 @@ fn end_with_footer(mut out: String, footer: Option<String>, budget: &mut Budget)
     }
 }
 
-/// Returns the name and fields of each line of `body`.
-fn rows(body: &Body) -> Vec<(String, String)> {
+/// Returns the name, the fields and the packages used of each line of `body`.
+fn rows(body: &Body) -> Vec<(String, String, &[PathBuf])> {
     match body {
         Body::Children(children) => children
             .iter()
             .map(|c| {
-                let dir = matches!(c.kind, ChildKind::Dir { .. });
-                (entry_name(&c.name, dir), fields(&c.name, &c.kind))
+                let (dir, uses) = match &c.kind {
+                    ChildKind::Dir { uses, .. } => (true, uses.as_slice()),
+                    _ => (false, [].as_slice()),
+                };
+                (entry_name(&c.name, dir), fields(&c.name, &c.kind), uses)
             })
             .collect(),
         Body::Files(files) => files
             .iter()
-            .map(|c| (entry_name(&c.name, false), fields(&c.name, &c.kind)))
+            .map(|c| {
+                (
+                    entry_name(&c.name, false),
+                    fields(&c.name, &c.kind),
+                    [].as_slice(),
+                )
+            })
             .collect(),
         Body::Groups(groups) => groups
             .iter()
-            .map(|g| (entry_name(&g.label(), false), totals(g.totals)))
+            .map(|g| {
+                (
+                    entry_name(&g.label(), false),
+                    totals(g.totals),
+                    [].as_slice(),
+                )
+            })
             .collect(),
     }
 }

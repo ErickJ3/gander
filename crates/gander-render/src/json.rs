@@ -7,6 +7,7 @@ use gander_tree::{Body, ChildKind, Listing, Package, Purpose};
 use serde::Serialize;
 use std::ffi::OsStr;
 use std::fmt::Write;
+use std::path::PathBuf;
 
 /// The `schema` value of every object; it goes up only on a breaking change.
 const SCHEMA: u32 = 1;
@@ -61,6 +62,8 @@ struct Directory<'a> {
     description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     package: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    uses: Vec<String>,
     /// `files` or `groups` when a query replaced the direct children.
     #[serde(skip_serializing_if = "Option::is_none")]
     view: Option<&'static str>,
@@ -90,6 +93,8 @@ enum Kind {
         package: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         packages: Option<u64>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        uses: Vec<String>,
     },
     File {
         lines: u64,
@@ -202,10 +207,15 @@ pub fn directory(
         hidden: listing.hidden,
         description,
         package,
+        uses: paths(&listing.uses),
         view,
-        children: Vec::new(),
+        children,
         more: None,
     };
+    if !budget.fits(to_line(&object).len()) {
+        drop_uses(&mut object);
+    }
+    let children = std::mem::take(&mut object.children);
     if !budget.admit(to_line(&object).len()) {
         return Admitted::Skipped;
     }
@@ -219,6 +229,24 @@ pub fn directory(
         object.children.push(child);
     }
     Admitted::Complete(to_line(&object))
+}
+
+/// Removes every `uses` list from `object`: edges go before any entry when the budget is short.
+fn drop_uses(object: &mut Directory<'_>) {
+    object.uses.clear();
+    for child in &mut object.children {
+        if let Kind::Directory { uses, .. } = &mut child.kind {
+            uses.clear();
+        }
+    }
+}
+
+/// Returns `paths` as lossy UTF-8 strings.
+fn paths(paths: &[PathBuf]) -> Vec<String> {
+    paths
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect()
 }
 
 /// Returns the `view` key and the child objects for `body`, one per text line.
@@ -273,7 +301,9 @@ fn children(body: &Body, width: usize) -> (Option<&'static str>, Vec<Child>) {
 fn kind(kind: &ChildKind, width: usize) -> Kind {
     match kind {
         ChildKind::Dir {
-            totals: t, purpose, ..
+            totals: t,
+            purpose,
+            uses,
         } => {
             let (package, packages) = match purpose {
                 Some(Purpose::Package(package)) => (Some(package), None),
@@ -289,6 +319,7 @@ fn kind(kind: &ChildKind, width: usize) -> Kind {
                 description,
                 package,
                 packages,
+                uses: paths(uses),
             }
         }
         ChildKind::Text { count, hint } => Kind::File {

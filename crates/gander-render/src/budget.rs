@@ -18,14 +18,20 @@ impl Budget {
         Self { limit, used: 0 }
     }
 
+    /// Returns whether `len` more bytes fit, without recording them.
+    #[must_use]
+    pub fn fits(&self, len: usize) -> bool {
+        self.limit
+            .is_none_or(|limit| self.used.saturating_add(len) <= limit.get())
+    }
+
     /// Returns whether `len` more bytes fit, recording them if they do.
     #[must_use = "a refused summary must not be written"]
     pub fn admit(&mut self, len: usize) -> bool {
-        let used = self.used.saturating_add(len);
-        if self.limit.is_some_and(|limit| used > limit.get()) {
+        if !self.fits(len) {
             return false;
         }
-        self.used = used;
+        self.used = self.used.saturating_add(len);
         true
     }
 }
@@ -47,6 +53,16 @@ mod tests {
         assert!(budget.admit(4));
         assert!(budget.admit(6));
         assert!(budget.admit(0));
+    }
+
+    #[test]
+    fn fits_records_nothing() {
+        let mut budget = Budget::new(NonZeroUsize::new(10));
+        assert!(budget.fits(10));
+        assert!(budget.fits(10));
+        assert!(!budget.fits(11));
+        assert!(budget.admit(10));
+        assert!(!budget.fits(1));
     }
 
     #[test]

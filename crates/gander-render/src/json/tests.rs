@@ -4,7 +4,7 @@ use super::*;
 use gander_summary::scan;
 use gander_tree::{Fold, Tree};
 use std::num::NonZeroUsize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn summary(input: &[u8], n: usize) -> Summary {
     scan("a.txt".into(), input, n, false).unwrap()
@@ -147,6 +147,7 @@ fn object_without_children_that_does_not_fit_is_skipped() {
         hidden: 0,
         description: None,
         package: None,
+        uses: Vec::new(),
         view: None,
         children: Vec::new(),
         more: None,
@@ -366,4 +367,42 @@ fn description_without_name_has_no_package_and_is_cut() {
         line.contains(r#""unreadable":0,"description":"dddd…"}"#),
         "{line}"
     );
+}
+
+fn with_child_uses(mut listing: Listing, uses: &[&str]) -> Listing {
+    let Body::Children(children) = &mut listing.body else {
+        unreachable!("a listing without a query has child lines");
+    };
+    let ChildKind::Dir { uses: slot, .. } = &mut children[0].kind else {
+        unreachable!("the first child is a directory");
+    };
+    *slot = uses.iter().map(PathBuf::from).collect();
+    listing
+}
+
+#[test]
+fn uses_lists_every_package_used() {
+    let mut d = with_child_uses(listing("r", &[("a/f", b"x\n")]), &["b", "../xtask"]);
+    d.uses = vec![PathBuf::from("../core")];
+    let line = unlimited(&d, None);
+    assert!(
+        line.contains(r#""unreadable":0,"uses":["b","../xtask"]}"#),
+        "{line}"
+    );
+    assert!(
+        line.contains(r#""hidden":0,"uses":["../core"],"children""#),
+        "{line}"
+    );
+}
+
+#[test]
+fn short_budget_drops_uses_before_any_child() {
+    let mut d = with_child_uses(listing("r", &[("a/f", b"x\n")]), &["b"]);
+    d.uses = vec![PathBuf::from("../core")];
+    let full = unlimited(&d, None);
+    let Admitted::Complete(line) = directory(&d, None, 120, &mut budget(full.len() - 1)) else {
+        unreachable!("the object without uses fits");
+    };
+    assert!(!line.contains("uses"), "{line}");
+    assert!(line.contains(r#""name":"a""#), "{line}");
 }

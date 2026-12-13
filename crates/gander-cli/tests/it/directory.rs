@@ -687,3 +687,28 @@ fn inherited_description_listed_from_a_subdirectory() {
     let out = listed_in(Some(&r.join("crates")), &["."]);
     assert!(dir_row(&out, "a").ends_with(" B · Shared"), "{out}");
 }
+
+#[test]
+fn crate_using_another_gets_a_uses_line() {
+    let r = dir_with(
+        "dir-uses",
+        &[
+            ("Cargo.toml", b"[workspace]\nmembers = [\"crates/*\"]\n"),
+            (
+                "crates/hir/Cargo.toml",
+                b"[package]\nname = \"hir\"\n[dependencies]\nsyntax = { path = \"../syntax\" }\n",
+            ),
+            (
+                "crates/syntax/Cargo.toml",
+                b"[package]\nname = \"syntax\"\n",
+            ),
+        ],
+    );
+    let out = listed_in(Some(&r.join("crates")), &["."]);
+    let lines: Vec<&str> = out.lines().collect();
+    let row = lines
+        .iter()
+        .position(|line| line.starts_with("  hir/ "))
+        .unwrap();
+    assert_eq!(lines[row + 1].trim(), "→ syntax", "{out}");
+}

@@ -121,7 +121,8 @@ These rules are required, not suggestions. `gander` is installed and prints a sh
 size-capped summary of any directory or file.
 
 - Explore with `gander`: `gander <dir>` shows a directory's totals and one line per entry,
-  `gander <file>` shows a file's line count, size, and first and last lines.
+  `gander <file>` shows a file's line count, size, and first and last lines. For Rust,
+  Python, Go and JS/TS files it adds an outline: each definition with its `START-END` lines.
 - Do not use `ls`, `find`, `tree`, `wc`, `du` or `file` to explore. `gander` answers the same
   questions in one short call.
 - To count, use `gander -s`: it prints one totals line per argument and no entry lines.
@@ -133,12 +134,14 @@ size-capped summary of any directory or file.
   excludes: `--glob '*.rs' --glob '!tests'`. For the files with the most lines anywhere in
   the tree, use `gander <dir> --top K`.
 - Run `gander <file>` before reading a file. Then read only the part you need with
-  `grep -n PATTERN <file>` or `sed -n 'START,ENDp' <file>` instead of the whole file.
+  `sed -n 'START,ENDp' <file>`, taking the range from the outline, or `grep -n PATTERN <file>`,
+  instead of the whole file.
 - Use `gander -n 5 <file>` for more sample lines from each end.
 - Never pipe `gander` into `head` or `tail`: its output is already capped. A directory lists
   subdirectories first, then files, each group largest first, so a cut drops the small files.
-- When a listing ends in `+N more (--max-output)`, rerun with `--max-output 0`. When a line is
-  cut (`+N more`), raise `--width`.
+- When a listing ends in `+N more (--max-output)`, or an outline's first line ends in
+  `(--max-output)`, rerun with `--max-output 0`. When a line is cut (`+N more`), raise
+  `--width`.
 - The `N hidden` footer counts hidden and ignored entries. It is not a cut listing. Name a hidden
   entry to see it: `gander <dir>/.env`.
 <!-- gander:end -->

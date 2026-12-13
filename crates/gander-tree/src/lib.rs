@@ -4,8 +4,8 @@
 //! per direct child, or into a [`Fold`] when a [`Query`] is active, and yields a [`Listing`].
 //! This is the only crate that knows `ignore`. It builds no summary text and knows nothing of
 //! file samples or argument parsing; only [`GlobError`] names the `--glob` flag, so its
-//! message reaches users unchanged. It sits on `gander-count` and `gander-detect`;
-//! `gander-render` and `gander-cli` sit above it.
+//! message reaches users unchanged. It sits on `gander-count`, `gander-detect` and
+//! `gander-code`; `gander-render` and `gander-cli` sit above it.
 #![forbid(unsafe_code)]
 
 mod listing;

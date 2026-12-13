@@ -9,6 +9,7 @@ repository = "https://github.com/ErickJ3/gander"
 
 [workspace.dependencies]
 clap = { version = "4.6", features = ["derive"] }
+gander-code = { path = "crates/gander-code" }
 gander-count = { path = "crates/gander-count" }
 gander-detect = { path = "crates/gander-detect" }
 gander-init = { path = "crates/gander-init" }

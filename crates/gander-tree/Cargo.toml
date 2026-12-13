@@ -11,6 +11,7 @@ repository.workspace = true
 test-util = []
 
 [dependencies]
+gander-code.workspace = true
 gander-count.workspace = true
 gander-detect.workspace = true
 gander-manifest.workspace = true

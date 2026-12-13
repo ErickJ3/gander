@@ -260,6 +260,7 @@ fn children(body: &Body, width: usize) -> (Option<&'static str>, Vec<Child>) {
                         let kind = ChildKind::Dir {
                             totals: t,
                             purpose: None,
+                            uses: Vec::new(),
                         };
                         entry(&g.path, self::kind(&kind, width))
                     }
@@ -271,7 +272,9 @@ fn children(body: &Body, width: usize) -> (Option<&'static str>, Vec<Child>) {
 
 fn kind(kind: &ChildKind, width: usize) -> Kind {
     match kind {
-        ChildKind::Dir { totals: t, purpose } => {
+        ChildKind::Dir {
+            totals: t, purpose, ..
+        } => {
             let (package, packages) = match purpose {
                 Some(Purpose::Package(package)) => (Some(package), None),
                 Some(Purpose::Packages(n)) => (None, Some(*n)),

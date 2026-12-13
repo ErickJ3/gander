@@ -4,6 +4,7 @@ use gander_count::Count;
 use gander_manifest::Package;
 use std::ffi::OsString;
 use std::ops::AddAssign;
+use std::path::PathBuf;
 
 /// Counts over a set of files, plus the entries that could not be read.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -42,6 +43,9 @@ pub enum ChildKind {
         totals: Totals,
         /// What it is, when its own manifests or those below it say.
         purpose: Option<Purpose>,
+        /// The other packages of the repository its own manifests list as normal
+        /// dependencies, as paths relative to the argument, sorted with those outside it last.
+        uses: Vec<PathBuf>,
     },
     /// A text file.
     Text {
@@ -135,6 +139,9 @@ pub struct Listing {
     /// The final component of the argument's resolved path, which `about`'s name is
     /// compared with.
     pub base_name: Option<String>,
+    /// The other packages of the repository the argument's own manifests list as normal
+    /// dependencies, as paths relative to the argument, sorted with those outside it last.
+    pub uses: Vec<PathBuf>,
 }
 
 /// A group line: the selected files below a directory, or directly in it.

@@ -89,6 +89,7 @@ pub struct Tree {
     manifest_dirs: BTreeMap<OsString, BTreeSet<PathBuf>>,
     about: Option<Package>,
     base_name: Option<String>,
+    uses: Vec<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -122,6 +123,7 @@ impl Tree {
             manifest_dirs: BTreeMap::new(),
             about: None,
             base_name: None,
+            uses: Vec::new(),
         }
     }
 
@@ -229,10 +231,30 @@ impl Tree {
         }
     }
 
-    /// Sets the argument's own package and the final component of its resolved path.
-    pub(crate) fn describe_root(&mut self, about: Option<Package>, base_name: Option<String>) {
+    /// Sets the packages each direct-child directory uses to what `uses_of` returns for it.
+    /// Does nothing when the tree has a fold.
+    pub(crate) fn link_children(&mut self, mut uses_of: impl FnMut(&OsStr) -> Vec<PathBuf>) {
+        let Entries::Children(children) = &mut self.entries else {
+            return;
+        };
+        for (name, kind) in children {
+            if let ChildKind::Dir { uses, .. } = kind {
+                *uses = uses_of(name);
+            }
+        }
+    }
+
+    /// Sets the argument's own package, the final component of its resolved path, and the
+    /// packages it uses.
+    pub(crate) fn describe_root(
+        &mut self,
+        about: Option<Package>,
+        base_name: Option<String>,
+        uses: Vec<PathBuf>,
+    ) {
         self.about = about;
         self.base_name = base_name;
+        self.uses = uses;
     }
 
     /// Returns the listing: the query body when a query is active, otherwise directories
@@ -260,6 +282,7 @@ impl Tree {
             hidden_names,
             about: self.about,
             base_name: self.base_name,
+            uses: self.uses,
         }
     }
 }
@@ -271,6 +294,7 @@ fn add_to_dir(children: &mut BTreeMap<OsString, ChildKind>, name: &OsStr, delta:
         let kind = ChildKind::Dir {
             totals: delta,
             purpose: None,
+            uses: Vec::new(),
         };
         children.insert(name.to_owned(), kind);
     }

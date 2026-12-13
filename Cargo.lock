@@ -219,6 +219,7 @@ dependencies = [
  "gander-count",
  "gander-detect",
  "gander-manifest",
+ "globset",
  "ignore",
  "log",
  "thiserror",

@@ -20,6 +20,7 @@ fn dir(totals: Totals) -> ChildKind {
     ChildKind::Dir {
         totals,
         purpose: None,
+        uses: Vec::new(),
     }
 }
 

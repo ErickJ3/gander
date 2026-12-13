@@ -44,6 +44,32 @@ as a doc below a license header, gets a `doc:` line after `first:` with that
 line's number and text (`doc:   4: //! Walks the tree.`), and a `doc` field in
 `--json`.
 
+A Rust, Python, Go or JS/TS file ends with an outline: one row per top-level
+definition, then methods indented under their class, `impl` or trait, each with
+its `START-END` lines ready for `sed -n 'START,ENDp'`:
+
+```
+$ gander crates/gander-tree/src/walk.rs
+crates/gander-tree/src/walk.rs · 217 lines · 7.6 KiB
+first: //! Walking a directory argument and reading each file it counts.
+last:  }
+outline: 10 top-level definitions
+  18-23    pub struct Walked
+  40-97    pub fn walk(root: &Path, query: &Query) -> io::Result<Walked>
+  …
+  172-186  impl Walked
+  175-185    fn fail(&mut self, root: &Path, path: &Path, source: io::Error)
+```
+
+A row shows the definition's own line, with a signature that spans lines joined
+into one, cut to `--width`. Over 30 rows, methods collapse into a count on their
+container (`class QuerySet · 117 methods`), then private definitions drop out (a
+Rust `impl` stays), then the list ends in `… +N more`; the `outline:` line then
+ends in `(--max-output)`, and `--max-output 0` lists every definition. The
+outline comes from indentation as formatters leave it, so code that is not
+formatted may miss definitions or end them early. It is the first thing dropped
+when a summary would exceed `--max-output`.
+
 A directory prints totals for the tree, then one line per direct child,
 subdirectories first, each group largest first:
 
@@ -181,6 +207,10 @@ count; the directory object adds `description` and `package` for its `about:`
 line. Both add `uses`, every path of their `→` line, uncut; when the object does
 not fit `--max-output` with them, every `uses` is dropped before any child.
 Absent values are left out.
+A file object adds `outline` when the text shows one: `definitions` (top-level
+count), `view` (`all`, `top` with methods collapsed, or `public`), `entries`
+with `line`, `end`, `depth`, `text` and `methods` for a collapsed container,
+`private` for the definitions `public` left out, and `more` for rows cut.
 
 `schema` goes up only on breaking changes. Minor releases may add fields, never
 remove, rename or retype them.

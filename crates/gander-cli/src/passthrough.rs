@@ -70,6 +70,7 @@ pub(crate) fn run(config: &Config) -> Result<Status, Error> {
                     &sampler.finish(label.to_owned()),
                     config.width,
                     false,
+                    None,
                 ),
             };
             (Status::Complete, text)
@@ -86,9 +87,12 @@ pub(crate) fn run(config: &Config) -> Result<Status, Error> {
             }
             let text = match config.style {
                 Style::Text | Style::Totals => gander_render::partial(label, sampler.count()),
-                Style::Json => {
-                    gander_render::json::file(&sampler.finish(label.to_owned()), config.width, true)
-                }
+                Style::Json => gander_render::json::file(
+                    &sampler.finish(label.to_owned()),
+                    config.width,
+                    true,
+                    None,
+                ),
             };
             (Status::DownstreamClosed, text)
         }

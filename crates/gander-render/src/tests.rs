@@ -493,11 +493,14 @@ fn header_refused_is_skipped() {
 fn summary_format() {
     let s = scan("t".into(), &b"a,b\n1,2\n"[..], 1, false).unwrap();
     assert_eq!(
-        summary(&s, 120),
+        summary(&s, 120, Some(OUTLINE_ROWS)),
         "t · 2 lines · 8 B\nfirst: a,b\nlast:  1,2\n"
     );
     let s = scan("t".into(), &b"x"[..], 1, false).unwrap();
-    assert_eq!(summary(&s, 120), "t · 1 line · 1 B\nfirst: x\n");
+    assert_eq!(
+        summary(&s, 120, Some(OUTLINE_ROWS)),
+        "t · 1 line · 1 B\nfirst: x\n"
+    );
 }
 
 #[test]
@@ -661,7 +664,7 @@ fn every_format_label() {
 #[test]
 fn csv_summary_layout() {
     assert_eq!(
-        summary(&detected(b"a,b\n1,2\n3,4\n", 1), 120),
+        summary(&detected(b"a,b\n1,2\n3,4\n", 1), 120, Some(OUTLINE_ROWS)),
         "t · 3 lines · 12 B · CSV (comma-delimited, with header)\n\
          columns: a, b\n\
          first:   1,2\n\
@@ -672,7 +675,7 @@ fn csv_summary_layout() {
 #[test]
 fn binary_summary_is_the_header_alone() {
     assert_eq!(
-        summary(&detected(b"\0\x01\n", 3), 120),
+        summary(&detected(b"\0\x01\n", 3), 120, Some(OUTLINE_ROWS)),
         "t · 3 B · binary\n"
     );
 }
@@ -833,8 +836,8 @@ fn header_of_a_table_keeps_its_format_label_only() {
         header(&s),
         "s.csv · 3 lines · 64 B · CSV (comma-delimited, with header)\n"
     );
-    assert!(summary(&s, 120).starts_with(&header(&s)));
-    assert_ne!(summary(&s, 120), header(&s));
+    assert!(summary(&s, 120, Some(OUTLINE_ROWS)).starts_with(&header(&s)));
+    assert_ne!(summary(&s, 120, Some(OUTLINE_ROWS)), header(&s));
 }
 
 #[test]
@@ -921,9 +924,9 @@ fn doc_line_follows_the_first_samples() {
         "assert.rs",
         b"// Vendored from x\n//! Recoverable assertions.\nuse a;\nfn f() {}\n",
     );
-    let out = summary(&s, 80);
+    let out = summary(&s, 80, Some(OUTLINE_ROWS));
     assert_eq!(
-        out.lines().skip(1).collect::<Vec<_>>(),
+        out.lines().skip(1).take(3).collect::<Vec<_>>(),
         [
             "first: // Vendored from x",
             "doc:   2: //! Recoverable assertions.",
@@ -938,7 +941,7 @@ fn doc_line_is_escaped_and_cut_to_width() {
         "assert.rs",
         b"// Vendored\n//! Bell \x07 then a long tail of words\nfn f() {}\n",
     );
-    let doc = summary(&s, 12)
+    let doc = summary(&s, 12, Some(OUTLINE_ROWS))
         .lines()
         .find(|l| l.starts_with("doc:"))
         .map(str::to_owned);
@@ -954,5 +957,108 @@ fn doc_line_is_escaped_and_cut_to_width() {
 #[test]
 fn no_doc_line_without_a_doc() {
     let s = source("walk.rs", b"//! Walking.\nfn f() {}\n");
-    assert!(!summary(&s, 80).contains("doc:"));
+    assert!(!summary(&s, 80, Some(OUTLINE_ROWS)).contains("doc:"));
+}
+
+fn outline_rows(s: &Summary, width: usize) -> Vec<String> {
+    let out = summary(s, width, Some(OUTLINE_ROWS));
+    out.lines()
+        .skip_while(|l| !l.starts_with("outline:"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A Python file with `classes` classes of `methods` methods each, then `private` private
+/// functions.
+fn python_classes(classes: usize, methods: usize, private: usize) -> Summary {
+    let mut src = String::new();
+    for c in 0..classes {
+        src += &format!("class C{c}:\n");
+        for m in 0..methods {
+            src += &format!("    def m{m}(self):\n        pass\n");
+        }
+    }
+    for p in 0..private {
+        src += &format!("def _p{p}():\n    pass\n");
+    }
+    source("m.py", src.as_bytes())
+}
+
+#[test]
+fn outline_lists_methods_under_their_container_when_it_fits() {
+    let s = source("a.rs", b"pub struct A;\nimpl A {\n    pub fn new() {}\n}\n");
+    assert_eq!(
+        outline_rows(&s, 80),
+        [
+            "outline: 2 top-level definitions",
+            "  1-1  pub struct A;",
+            "  2-4  impl A",
+            "  3-3    pub fn new() {}",
+        ]
+    );
+}
+
+#[test]
+fn outline_over_the_cap_collapses_methods_into_counts() {
+    let rows = outline_rows(&python_classes(3, 12, 0), 80);
+    assert_eq!(
+        rows,
+        [
+            "outline: 3 top-level definitions, methods counted (--max-output)",
+            "  1-25   class C0 · 12 methods",
+            "  26-50  class C1 · 12 methods",
+            "  51-75  class C2 · 12 methods",
+        ]
+    );
+}
+
+#[test]
+fn outline_then_drops_private_definitions() {
+    let rows = outline_rows(&python_classes(2, 1, 40), 80);
+    assert_eq!(
+        rows[0],
+        "outline: 42 top-level definitions, methods counted, public only, 40 private not shown \
+         (--max-output)"
+    );
+    assert_eq!(
+        &rows[1..],
+        ["  1-3  class C0 · 1 method", "  4-6  class C1 · 1 method"]
+    );
+}
+
+#[test]
+fn outline_then_cuts_with_a_count_of_the_rest() {
+    let rows = outline_rows(&python_classes(0, 0, 45), 80);
+    assert_eq!(rows[0], "outline: 45 top-level definitions (--max-output)");
+    assert_eq!(rows.len(), 1 + 30 + 1);
+    assert_eq!(rows[30], "  59-60  def _p29()");
+    assert_eq!(rows[31], "  … +15 more");
+}
+
+#[test]
+fn outline_without_a_row_cap_lists_everything() {
+    let out = summary(&python_classes(3, 12, 0), 80, None);
+    assert!(out.contains("outline: 3 top-level definitions\n"));
+    assert_eq!(out.lines().filter(|l| l.contains("def m")).count(), 36);
+}
+
+#[test]
+fn outline_text_is_escaped_and_cut_before_its_method_count() {
+    let mut src = String::from("class Long\x1b[0mName(Base, Other, Third):\n");
+    for m in 0..30 {
+        src += &format!("    def m{m}(self): pass\n");
+    }
+    let rows = outline_rows(&source("l.py", src.as_bytes()), 40);
+    assert_eq!(rows[1], "  1-31  class Long\\u{1b}[0… · 30 methods");
+    assert_eq!(rows[1].chars().count(), 40);
+}
+
+#[test]
+fn json_outline_carries_the_shown_rows_and_counts() {
+    let json = json::file(&python_classes(2, 1, 40), 80, false, Some(OUTLINE_ROWS));
+    assert!(json.contains(
+        r#""outline":{"definitions":42,"view":"public","entries":[{"line":1,"end":3,"depth":0,"text":"class C0","methods":1},{"line":4,"end":6,"depth":0,"text":"class C1","methods":1}],"private":40}"#
+    ));
+    let json = json::file(&python_classes(0, 0, 45), 80, false, Some(OUTLINE_ROWS));
+    assert!(json.contains(r#""view":"top""#) && json.contains(r#""more":15}"#));
 }

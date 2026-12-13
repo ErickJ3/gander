@@ -34,7 +34,7 @@ fn control_characters_become_escapes_and_round_trip() {
 #[test]
 fn two_line_file_object() {
     assert_eq!(
-        file(&summary(b"a\nb\n", 1), 120, false),
+        file(&summary(b"a\nb\n", 1), 120, false, None),
         concat!(
             r#"{"schema":1,"source":"a.txt","kind":"file","partial":false,"lines":2,"bytes":4,"#,
             r#""format":null,"first":["a"],"last":["b"]}"#,
@@ -46,7 +46,7 @@ fn two_line_file_object() {
 #[test]
 fn empty_input_has_empty_samples() {
     assert_eq!(
-        file(&summary(b"", 1), 120, false),
+        file(&summary(b"", 1), 120, false, None),
         concat!(
             r#"{"schema":1,"source":"a.txt","kind":"file","partial":false,"lines":0,"bytes":0,"#,
             r#""format":null,"first":[],"last":[]}"#,
@@ -57,7 +57,7 @@ fn empty_input_has_empty_samples() {
 
 #[test]
 fn samples_cut_to_width_and_lossy() {
-    let line = file(&summary(b"abcdef\na\xffb\n", 1), 4, true);
+    let line = file(&summary(b"abcdef\na\xffb\n", 1), 4, true, None);
     assert!(line.contains(r#""partial":true"#), "{line}");
     assert!(
         line.contains(r#""first":["abc…"],"last":["a�b"]"#),
@@ -180,7 +180,7 @@ fn detected(input: &[u8]) -> Summary {
 #[test]
 fn csv_object_key_order() {
     assert_eq!(
-        file(&detected(b"x,y\n1,2\n3,4\n"), 120, false),
+        file(&detected(b"x,y\n1,2\n3,4\n"), 120, false, None),
         concat!(
             r#"{"schema":1,"source":"a.txt","kind":"file","partial":false,"lines":3,"bytes":12,"#,
             r#""format":"csv","delimiter":",","header":true,"columns":["x","y"],"#,
@@ -192,7 +192,7 @@ fn csv_object_key_order() {
 
 #[test]
 fn tsv_delimiter_is_an_escaped_tab() {
-    let line = file(&detected(b"1\t2\n3\t4\n"), 120, false);
+    let line = file(&detected(b"1\t2\n3\t4\n"), 120, false, None);
     assert!(
         line.contains(r#""format":"tsv","delimiter":"\t","header":false,"columns":[],"#),
         "{line}"
@@ -202,7 +202,7 @@ fn tsv_delimiter_is_an_escaped_tab() {
 #[test]
 fn other_formats_have_no_table_keys() {
     assert_eq!(
-        file(&detected(b"{\"a\":1}\n"), 120, false),
+        file(&detected(b"{\"a\":1}\n"), 120, false, None),
         concat!(
             r#"{"schema":1,"source":"a.txt","kind":"file","partial":false,"lines":1,"bytes":8,"#,
             r#""format":"json","first":["{\"a\":1}"],"last":[]}"#,
@@ -213,7 +213,7 @@ fn other_formats_have_no_table_keys() {
 
 #[test]
 fn column_names_are_cut_to_width() {
-    let line = file(&detected(b"abcdef,b\n1,2\n"), 4, false);
+    let line = file(&detected(b"abcdef,b\n1,2\n"), 4, false, None);
     assert!(line.contains(r#""columns":["abc…","b"]"#), "{line}");
 }
 
@@ -292,7 +292,8 @@ fn doc_object_only_when_the_text_has_a_doc_line() {
     )
     .unwrap();
     assert!(
-        file(&s, 80, false).contains(r#""doc":{"line":2,"text":"//! Recoverable assertions."}"#)
+        file(&s, 80, false, None)
+            .contains(r#""doc":{"line":2,"text":"//! Recoverable assertions."}"#)
     );
     let s = scan(
         "walk.rs".into(),
@@ -301,7 +302,7 @@ fn doc_object_only_when_the_text_has_a_doc_line() {
         false,
     )
     .unwrap();
-    assert!(!file(&s, 80, false).contains("\"doc\""));
+    assert!(!file(&s, 80, false, None).contains("\"doc\""));
 }
 
 fn with_child_purpose(mut listing: Listing, purpose: Purpose) -> Listing {

@@ -66,14 +66,15 @@ fn write_summaries(inputs: &[Input], config: &Config, out: &mut dyn Write) -> io
     Ok(status)
 }
 
-/// Returns the file summary of `input`, or `None` when it fails or `--if-empty` drops it.
+/// Returns the file summary of `input`, or `None` when it fails or `--if-empty` drops it. A
+/// summary over `--max-output` is tried again without its outline before it is skipped.
 fn file(
     input: &Input,
     config: &Config,
     budget: &mut Budget,
     status: &mut Status,
 ) -> Option<Admitted> {
-    let s = match scan(input, config) {
+    let mut s = match scan(input, config) {
         Ok(s) => s,
         Err(source) => {
             fail(
@@ -89,11 +90,23 @@ fn file(
     if config.if_empty && s.count.bytes() > 0 {
         return None;
     }
-    let text = match config.style {
-        Style::Text => gander_render::summary(&s, config.width),
-        Style::Totals => gander_render::header(&s),
-        Style::Json => gander_render::json::file(&s, config.width, false),
+    // `--max-output 0` asks for everything, the whole outline included.
+    let outline_rows = config.max_output.map(|_| gander_render::OUTLINE_ROWS);
+    let render = |s: &Summary| match config.style {
+        Style::Text => gander_render::summary(s, config.width, outline_rows),
+        Style::Totals => gander_render::header(s),
+        Style::Json => gander_render::json::file(s, config.width, false, outline_rows),
     };
+    let text = render(&s);
+    if budget.admit(text.len()) {
+        return Some(Admitted::Complete(text));
+    }
+    if s.outline.is_empty() {
+        return Some(Admitted::Skipped);
+    }
+    log::debug!("{input}: outline dropped by --max-output");
+    s.outline.clear();
+    let text = render(&s);
     Some(if budget.admit(text.len()) {
         Admitted::Complete(text)
     } else {

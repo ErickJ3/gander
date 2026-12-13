@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs every task of every target in tasks/ with and without the gander rules, plus one arm
-# per RULES file and a hook arm with HOOK=1, ROUNDS times, then prints the summary. README.md
+# per RULES file, a hook arm with HOOK=1 and a hook-light arm with HOOK_LIGHT='<gander arguments>'
+# (its session-start context is that gander call instead of `gander .`), ROUNDS times, then prints the summary. README.md
 # explains what is isolated and why.
 set -eo pipefail
 
@@ -10,6 +11,7 @@ rounds=${ROUNDS:-5}
 model=${MODEL:-claude-sonnet-5-5}
 work=${BENCH_WORK:-/tmp/gander-bench}
 hook=${HOOK:-0}
+hook_light=${HOOK_LIGHT:-}
 
 if [[ -n $SYSTEM && ! -f $SYSTEM ]]; then
   echo "SYSTEM: $SYSTEM is not a file" >&2
@@ -22,6 +24,7 @@ work=$(cd "$work" && pwd -P)
 rules=()
 arms=" control gander "
 if [[ $hook == 1 ]]; then arms+="hook "; fi
+if [[ -n $hook_light ]]; then arms+="hook-light "; fi
 IFS=, read -ra rule_files <<< "${RULES:-}"
 for f in "${rule_files[@]}"; do
   if [[ ! -f $f ]]; then
@@ -116,6 +119,7 @@ gander: $(git -C "$repo" describe --always --dirty)
 ${target_lines}rounds: $rounds
 rules: ${rules[*]##*/}
 hook: $hook
+hook-light: $hook_light
 system: ${SYSTEM##*/}
 EOF
 
@@ -125,14 +129,20 @@ if [[ -n $SYSTEM ]]; then
   system=(--append-system-prompt-file "$out/system.txt")
 fi
 # Passed with --settings, not as .claude/ in the target, so every arm sees the same tree.
-if [[ $hook == 1 ]]; then
+if [[ $hook == 1 || -n $hook_light ]]; then
   cp "$bench/hook.py" "$bench/stats.py" "$out/"
-  "$python" -c 'import json, shlex, sys
-command = shlex.join(sys.argv[1:])
+  hook_settings() {
+    "$python" -c 'import json, shlex, sys
+command = shlex.join(["env", "GANDER_HOOK_START=" + sys.argv[1], *sys.argv[2:]])
 hooks = [{"type": "command", "command": command}]
 start = {"matcher": "startup", "hooks": hooks}
 bash = {"matcher": "Bash", "hooks": hooks}
-print(json.dumps({"hooks": {"SessionStart": [start], "PreToolUse": [bash]}}))' "$python" "$out/hook.py" > "$out/hook-settings.json"
+print(json.dumps({"hooks": {"SessionStart": [start], "PreToolUse": [bash]}}))' "$@"
+  }
+  hook_settings . "$python" "$out/hook.py" > "$out/hook-settings.json"
+  if [[ -n $hook_light ]]; then
+    hook_settings "$hook_light" "$python" "$out/hook.py" > "$out/hook-light-settings.json"
+  fi
 fi
 
 run() {
@@ -144,10 +154,10 @@ run() {
   if [[ $arm != control ]]; then path=$work/bin:$path; fi
   if [[ -n $rules ]]; then
     cat "$rules" >> "$dir/CLAUDE.md"
-  elif [[ $arm == gander || $arm == hook ]]; then
+  elif [[ $arm == gander || $arm == hook* ]]; then
     (cd "$dir" && "$work/bin/gander" init > /dev/null)
   fi
-  if [[ $arm == hook ]]; then settings=(--settings "$out/hook-settings.json"); fi
+  if [[ $arm == hook* ]]; then settings=(--settings "$out/$arm-settings.json"); fi
   (cd "$dir" && env -i "${env_keep[@]}" HOME="$home" CLAUDE_CONFIG_DIR="$home/.claude" \
     PATH="$path" SHELL="$shell" LANG=C.UTF-8 TERM=dumb CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     "${timeout[@]}" "$claude" -p "$(cat "$bench/tasks/$target/$task.txt")" --model "$model" \
@@ -167,6 +177,7 @@ for round in $(seq "$rounds"); do
       run "$target" "$task" control "$round" &
       run "$target" "$task" gander "$round" &
       if [[ $hook == 1 ]]; then run "$target" "$task" hook "$round" & fi
+      if [[ -n $hook_light ]]; then run "$target" "$task" hook-light "$round" & fi
       for r in "${rules[@]}"; do
         run "$target" "$task" "$(basename "$r" .md)" "$round" "$r" &
       done

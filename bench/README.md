@@ -15,6 +15,7 @@ MODEL=claude-opus-5-5 bench/run.sh
 BENCH_WORK=/var/tmp/gb bench/run.sh   # work dir, default /tmp/gander-bench
 RULES=old.md,new.md bench/run.sh      # one more arm per rules file
 HOOK=1 bench/run.sh                   # one more arm with the gander hooks
+HOOK_LIGHT='-s .' bench/run.sh        # one more hook arm that starts from `gander -s .`
 SYSTEM=bench/auto-mode.txt bench/run.sh  # append a file to every arm's system prompt
 ```
 
@@ -54,7 +55,10 @@ Auth comes from `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` when set, else 
   start from it instead of a round of `ls`, `du` and `find`. For a command `explore` would
   count, it adds a short reminder to use `gander` and lets the command run. A `cat` of a
   file up to 200 lines gets no reminder. The run in `results/2026-12-03-634197b.md` had
-  the reminder only.
+  the reminder only. `HOOK_LIGHT='<gander arguments>'` adds a `hook-light` arm that differs
+  from `hook` only in the session-start context: the output of that `gander` call, for
+  example `-s .` or `--max-output 2000 .`, instead of `gander .`. The hook reads the arguments
+  from `GANDER_HOOK_START`, so the same file serves a real session.
 - System prompt: `SYSTEM` appends a file to every arm's system prompt. Headless
   `claude -p` leaves out the paragraph interactive auto mode adds, which tells the agent
   to read files with `cat` and search with `find`. `auto-mode.txt` holds that paragraph,
@@ -121,7 +125,7 @@ Compare arms within one run first.
 
 `results/` holds recorded runs as `<YYYY-MM-DD>-<gander rev>.md`: the command, the run's
 `meta.txt` and the `stats.py` table. A later run compares with a baseline only when the
-Claude Code version, model, targets, tasks and arm settings (`RULES`, `HOOK`, `SYSTEM`)
+Claude Code version, model, targets, tasks and arm settings (`RULES`, `HOOK`, `HOOK_LIGHT`, `SYSTEM`)
 all match its `meta.txt`. Even then rounds are noisy, so a run's own `gander vs control`
 delta stays the main signal; the baseline shows whether the `gander` arm's numbers moved.
 

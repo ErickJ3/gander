@@ -504,3 +504,42 @@ fn query_rows_carry_no_description() {
         assert!(!out.contains("about:"), "{args:?}: {out}");
     }
 }
+
+/// A Python tree where `models.py` has two importers, `util.py` one, and `app.py` none.
+fn imports(name: &str) -> PathBuf {
+    dir_with(
+        name,
+        &[
+            ("models.py", b"class Model:\n    pass\n"),
+            ("util.py", b"import models\n"),
+            ("views.py", b"from models import Model\nimport util\n"),
+            ("app.py", b"x = 1\n"),
+        ],
+    )
+}
+
+#[test]
+fn fan_in_ranks_the_most_imported_files_first() {
+    let d = imports("query-fan-in");
+    assert_eq!(
+        stdout(&d, &["--by", "fan-in"]),
+        format!(
+            "{}/ · 4 files · 6 lines · 79 B\n  \
+             models.py  ← 2 · 2 lines · 22 B · class Model:\n  \
+             util.py    ← 1 · 1 line · 14 B · import models\n",
+            arg(&d)
+        )
+    );
+    assert_eq!(
+        stdout(&d, &["--by", "fan-in", "--top", "1"])
+            .lines()
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn ordering_by_lines_alone_keeps_the_usual_listing() {
+    let d = imports("query-by-lines");
+    assert_eq!(stdout(&d, &["--by", "lines"]), stdout(&d, &[]));
+}

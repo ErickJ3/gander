@@ -438,11 +438,12 @@ fn rows(body: &Body) -> Vec<(String, String, &[PathBuf])> {
         Body::Files(files) => files
             .iter()
             .map(|c| {
-                (
-                    entry_name(&c.name, false),
-                    fields(&c.name, &c.kind),
-                    [].as_slice(),
-                )
+                let mut fields = fields(&c.name, &c.kind);
+                if let Some(n) = c.importers {
+                    fields = format!("← {} · {fields}", fmt_count(n));
+                }
+                let dir = matches!(c.kind, ChildKind::Dir { .. });
+                (entry_name(&c.name, dir), fields, [].as_slice())
             })
             .collect(),
         Body::Groups(groups) => groups

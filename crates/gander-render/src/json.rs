@@ -102,6 +102,8 @@ struct Directory<'a> {
 #[derive(Serialize)]
 struct Child {
     name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    importers: Option<u64>,
     #[serde(flatten)]
     kind: Kind,
 }
@@ -311,6 +313,7 @@ fn paths(paths: &[PathBuf]) -> Vec<String> {
 fn children(body: &Body, width: usize) -> (Option<&'static str>, Vec<Child>) {
     let entry = |name: &OsStr, kind: Kind| Child {
         name: String::from_utf8_lossy(name.as_encoded_bytes()).into_owned(),
+        importers: None,
         kind,
     };
     match body {
@@ -325,7 +328,10 @@ fn children(body: &Body, width: usize) -> (Option<&'static str>, Vec<Child>) {
             Some("files"),
             files
                 .iter()
-                .map(|c| entry(&c.name, self::kind(&c.kind, width)))
+                .map(|c| Child {
+                    importers: c.importers,
+                    ..entry(&c.name, self::kind(&c.kind, width))
+                })
                 .collect(),
         ),
         Body::Groups(groups) => (

@@ -310,3 +310,8 @@ fn directory_with_a_package_prints_no_about_line() {
         format!("{}/ · 1 file · 3 lines · 40 B\n", arg(&p))
     );
 }
+
+#[test]
+fn fan_in_refused() {
+    refused("totals-by-refused", "--by", &["--by", "fan-in"]);
+}

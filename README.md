@@ -117,12 +117,39 @@ most lines anywhere in the tree, binary files last:
 
 Past 20 matches, lines group by directory (`D/*` counts files directly in `D`).
 
+`--by fan-in` ranks files instead by how many other files in the tree import
+them, `--top K` of them or 20 without it. `← N` counts each importing file once,
+tests included, leaving out the module's own files: `x/` for a Rust `x.rs`, and
+the directory of a `lib.rs`, `main.rs`, `mod.rs`, `__init__.py` or JS/TS `index`
+file. Files nothing else imports are left out. Go imports name packages, so a Go
+row is a directory with the totals of the files directly in it:
+
+```text
+$ gander crates/ide-completion/src --top 4 --by fan-in        (rust-analyzer)
+crates/ide-completion/src/ · 65 files · 40,860 lines · 1.0 MiB
+  context.rs  ← 42 · 1,028 lines · 34 KiB · //! See [`CompletionContext`] structure.
+  item.rs     ← 18 · 898 lines · 32 KiB · //! See `CompletionItem` structure.
+  tests.rs    ← 18 · 389 lines · 12 KiB · //! Tests and test utilities for completions.
+  render.rs   ← 5 · 4,662 lines · 136 KiB · //! `render` module provides utilities for rendering co…
+```
+
+Imports are read by line from each file's first MiB, in the same read that
+counts it, and resolved by path alone: Rust `use` and `mod` through `crate::`,
+`self::`, `super::` and workspace crate names, to the longest module path that
+is a file, else the crate root; JS/TS relative specifiers with extension and
+`index` probing, bare ones under the nearest `package.json` directory or its
+`src/`, and workspace package names; Python dotted names to modules and package
+`__init__.py` files, `from m import n` counting `m` and also `m.n` when that is a
+module; Go import paths under a `go.mod` module to its directory. Package names
+come from the manifests in and above the directory, up to the repository root.
+Aliases such as `tsconfig.json` `paths` are not read.
+
 `-s` prints only the header line of each summary, so counting several
 directories, or the files a pattern matches, takes one call:
 
 <img alt="gander -s on two directories and on a glob, one totals line each" src="assets/totals.png" width="514">
 
-It keeps the `… N hidden` footer and refuses `--top` and `--json`.
+It keeps the `… N hidden` footer and refuses `--top`, `--by` and `--json`.
 
 ### Pipelines
 
@@ -169,6 +196,7 @@ under `set -o pipefail`.
 -o <FILE>             Write the summary to FILE
     --glob <PATTERN>  In directories, count only files matching PATTERN; `!` excludes, repeatable
     --top <K>         In directories, list the K files with the most lines
+    --by <ORDER>      In directories, rank files by lines or by fan-in, the other files importing each [default: lines] [possible values: lines, fan-in]
 -h, --help            Print help
 -V, --version         Print version
 ```
@@ -200,7 +228,8 @@ summary:
 <img alt="gander --json notes.txt printing one JSON object" src="assets/json.png" width="731">
 
 In a directory object, a file's `hint` is the line its text row ends with,
-chosen as above, so it is not always line 1.
+chosen as above, so it is not always line 1. With `--by fan-in` every child adds
+`importers`, its `← N`, and a Go package is a `directory` child.
 A directory child adds `description` and `package` (the manifest's name, when
 it has one) when its row shows a description, or `packages` when it shows a
 count; the directory object adds `description` and `package` for its `about:`

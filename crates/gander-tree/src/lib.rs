@@ -8,6 +8,7 @@
 //! `gander-code`; `gander-render` and `gander-cli` sit above it.
 #![forbid(unsafe_code)]
 
+mod hubs;
 mod listing;
 mod manifest;
 mod query;
@@ -17,7 +18,7 @@ mod walk;
 
 pub use gander_manifest::Package;
 pub use listing::{Body, Child, ChildKind, Group, Hidden, Listing, Purpose, Totals};
-pub use query::{Fold, Query};
+pub use query::{Fold, Order, Query};
 pub use selection::{GlobError, Selection};
 #[cfg(any(test, feature = "test-util"))]
 pub use tree::scan;

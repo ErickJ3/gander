@@ -22,14 +22,26 @@ pub(crate) const ROWS: usize = 20;
 pub struct Query {
     /// Files counted; every file the walk counts when absent.
     pub selection: Option<Selection>,
-    /// How many of the files with the most lines to list instead of the usual body.
+    /// How many of the first files in `order` to list instead of the usual body.
     pub top: Option<NonZeroUsize>,
+    /// What ranks files first.
+    pub order: Order,
+}
+
+/// What ranks the files of a query body first.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Order {
+    /// The most lines.
+    #[default]
+    Lines,
+    /// The most other files importing them; Go packages rank as directories.
+    FanIn,
 }
 
 impl Query {
     /// Returns whether the query changes a directory summary's body.
     pub(crate) fn is_active(&self) -> bool {
-        self.selection.is_some() || self.top.is_some()
+        self.selection.is_some() || self.top.is_some() || self.order == Order::FanIn
     }
 }
 
@@ -61,6 +73,7 @@ impl Fold {
             Child {
                 name: slash(path),
                 kind,
+                importers: None,
             },
             head,
         );
@@ -132,7 +145,7 @@ struct Ranked(Child);
 
 impl Ranked {
     fn hinted(mut self, head: &[u8]) -> Self {
-        let Child { name, kind } = &mut self.0;
+        let Child { name, kind, .. } = &mut self.0;
         set_hint(kind, Path::new(name), head);
         self
     }
@@ -294,7 +307,7 @@ impl Dirs {
 }
 
 /// Returns `path` with its components joined by `/`.
-fn slash(path: &Path) -> OsString {
+pub(crate) fn slash(path: &Path) -> OsString {
     let mut out = OsString::new();
     for (i, part) in path.iter().enumerate() {
         if i > 0 {

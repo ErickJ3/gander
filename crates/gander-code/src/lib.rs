@@ -2,15 +2,18 @@
 //!
 //! [`meaningful_line`] picks the line that says what a source file is from its head. A
 //! [`Scanner`] tells which lines start inside a multi-line string or comment, and an
-//! [`Outline`] uses it to list a file's definitions with their line ranges. Every rule reads
-//! lines it is handed; this crate opens no files and builds no text. It sits on
-//! `gander-detect`; `gander-summary` and `gander-tree` sit above it.
+//! [`Outline`] uses it to list a file's definitions with their line ranges, and [`imports`]
+//! to read what a file imports from its head. Every rule reads lines it is handed; this crate
+//! opens no files and builds no text. It sits on `gander-detect`; `gander-summary` and
+//! `gander-tree` sit above it.
 #![forbid(unsafe_code)]
 
+mod imports;
 mod lang;
 mod outline;
 mod scanner;
 
+pub use imports::{Import, imports};
 pub use lang::{Kind, Line, meaningful_line};
 pub use outline::{Definition, Outline};
 pub use scanner::{Scanner, Start};

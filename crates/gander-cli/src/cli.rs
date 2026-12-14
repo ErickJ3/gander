@@ -1,6 +1,6 @@
 //! Command-line arguments, owned by the binary.
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
@@ -31,7 +31,7 @@ pub(crate) struct Cli {
     pub(crate) live: bool,
 
     /// Print only the header line of each summary
-    #[arg(short = 's', long, conflicts_with_all = ["top", "json"])]
+    #[arg(short = 's', long, conflicts_with_all = ["top", "by", "json"])]
     pub(crate) totals: bool,
 
     /// Print the summary as JSON
@@ -65,6 +65,17 @@ pub(crate) struct Cli {
     /// In directories, list the K files with the most lines
     #[arg(long, value_name = "K")]
     pub(crate) top: Option<NonZeroUsize>,
+
+    /// In directories, rank files by lines or by fan-in, the other files importing each
+    #[arg(long, value_name = "ORDER", value_enum, default_value_t = By::Lines)]
+    pub(crate) by: By,
+}
+
+/// What `--top` ranks by.
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum By {
+    Lines,
+    FanIn,
 }
 
 /// A subcommand, recognized only as the first argument.

@@ -398,6 +398,21 @@ fn top_without_a_selection() {
 }
 
 #[test]
+fn fan_in_children_add_importers() {
+    let d = dir_with(
+        "json-fan-in",
+        &[("a.py", b"x = 1\n"), ("b.py", b"import a\n")],
+    );
+    let out = gander(&["--json", "--by", "fan-in", arg(&d)], b"");
+    let object = object(&out.stdout);
+    assert_eq!(object["view"], "files");
+    let children = object["children"].as_array().unwrap();
+    assert_eq!(children.len(), 1);
+    assert_eq!(children[0]["name"], "a.py");
+    assert_eq!(children[0]["importers"], 1);
+}
+
+#[test]
 fn group_lines() {
     let mut files: Vec<String> = (1..=20)
         .map(|i| format!("src/features/f{i:02}.ts"))

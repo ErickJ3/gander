@@ -133,6 +133,11 @@ size-capped summary of any directory or file.
   and `wc`, with `-s` when you need only the count. `--glob` repeats and a leading `!`
   excludes: `--glob '*.rs' --glob '!tests'`. For the files with the most lines anywhere in
   the tree, use `gander <dir> --top K`.
+- For the modules the most other files import, use `gander <dir> --top K --by fan-in` instead
+  of grepping import lines: the number after each row's arrow counts the other files that
+  import it, each once, tests included and the module's own files left out (`x/` for `x.rs`,
+  the directory of a `lib.rs`, `mod.rs`, `__init__.py` or `index` file). Go ranks package
+  directories.
 - Run `gander <file>` before reading a file. Then read only the part you need with
   `sed -n 'START,ENDp' <file>`, taking the range from the outline, or `grep -n PATTERN <file>`,
   instead of the whole file.

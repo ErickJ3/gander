@@ -98,7 +98,7 @@ impl Read for Failing {
 #[test]
 fn sized_binary_scan_stops_after_the_head() {
     let head = [0; WINDOW];
-    let s = scan_sized(failing_after(&head), || Some(1 << 30)).unwrap();
+    let s = scan_sized(failing_after(&head), || Some(1 << 30), None).unwrap();
     let mut tree = Tree::new("d".into());
     tree.record(Path::new("y.bin"), &s);
     assert_eq!(
@@ -110,15 +110,15 @@ fn sized_binary_scan_stops_after_the_head() {
 #[test]
 fn size_below_the_bytes_read_is_not_trusted() {
     let input = [0; WINDOW + 1];
-    let s = scan_sized(&input[..], || Some(0)).unwrap();
+    let s = scan_sized(&input[..], || Some(0), None).unwrap();
     assert_eq!(s.bytes, input.len() as u64);
-    assert!(scan_sized(failing_after(&input), || Some(0)).is_err());
+    assert!(scan_sized(failing_after(&input), || Some(0), None).is_err());
 }
 
 #[test]
 fn sized_text_scan_reads_to_the_end() {
     let head = [b'a'; WINDOW];
-    assert!(scan_sized(failing_after(&head), || Some(1 << 30)).is_err());
+    assert!(scan_sized(failing_after(&head), || Some(1 << 30), None).is_err());
 }
 
 #[test]

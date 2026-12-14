@@ -1,8 +1,9 @@
 //! Directory summaries: tree totals folded into one entry per direct child.
 
+use crate::hubs::Hubs;
 use crate::listing::{Body, Child, ChildKind, Hidden, Listing, Purpose, Totals};
 use crate::query::Fold;
-use gander_code::meaningful_line;
+use gander_code::{Import, Language, imports, meaningful_line};
 use gander_count::Count;
 use gander_detect::{WINDOW, is_binary};
 use gander_manifest::{NAMES, Package};
@@ -15,13 +16,18 @@ use std::path::{Path, PathBuf};
 /// Bytes read per step.
 const BUF: usize = 64 * 1024;
 
-/// One file as read: its counts and its first [`WINDOW`] bytes.
+/// The most bytes of a source file whose imports are read; a longer file's later imports are
+/// left out.
+const IMPORT_BYTES: usize = 1024 * 1024;
+
+/// One file as read: its counts, its first [`WINDOW`] bytes, and what it imports when asked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scanned {
     count: Count,
     head: Vec<u8>,
     /// The whole file's size, above `count.bytes()` when a binary head ended the read early.
     bytes: u64,
+    imports: Vec<Import>,
 }
 
 /// Reads `r` to the end, counting lines and bytes and keeping the first [`WINDOW`] bytes.
@@ -31,17 +37,26 @@ pub struct Scanned {
 /// Returns the first read error other than [`io::ErrorKind::Interrupted`].
 #[cfg(any(test, feature = "test-util"))]
 pub fn scan(r: impl Read) -> io::Result<Scanned> {
-    scan_sized(r, || None)
+    scan_sized(r, || None, None)
 }
 
 /// Reads like [`scan`], but stops once the head is binary when `size`, the length the file
 /// system reports, covers what was read: a binary file's lines never count, so reading the
 /// rest only costs time. A smaller `size`, such as the 0 of a `/proc` file, is not trusted.
 /// `size` runs only for a binary head, so text files cost no `stat`.
+///
+/// With a `language`, the imports of a text file's first [`IMPORT_BYTES`] are read from the
+/// same read, since a module imported only inside functions is imported past the head.
 pub(crate) fn scan_sized(
     mut r: impl Read,
     size: impl FnOnce() -> Option<u64>,
+    language: Option<Language>,
 ) -> io::Result<Scanned> {
+    let keep = if language.is_some() {
+        IMPORT_BYTES
+    } else {
+        WINDOW
+    };
     let mut size = Some(size);
     let mut buf = vec![0; BUF];
     let mut head = Vec::new();
@@ -55,25 +70,43 @@ pub(crate) fn scan_sized(
         };
         let chunk = &buf[..k];
         count.feed(chunk);
-        if head.len() < WINDOW {
-            head.extend_from_slice(&chunk[..k.min(WINDOW - head.len())]);
-            if head.len() == WINDOW
-                && is_binary(&head)
+        if head.len() < keep {
+            let short = head.len() < WINDOW;
+            head.extend_from_slice(&chunk[..k.min(keep - head.len())]);
+            if short
+                && head.len() >= WINDOW
+                && is_binary(&head[..WINDOW])
                 && let Some(size) = size.take().and_then(|size| size())
                 && size >= count.bytes()
             {
+                head.truncate(WINDOW);
                 return Ok(Scanned {
                     count,
                     head,
                     bytes: size,
+                    imports: Vec::new(),
                 });
             }
         }
     }
+    let imports = match language {
+        Some(language) if !is_binary(&head[..head.len().min(WINDOW)]) => {
+            // A line cut by `keep` would yield a truncated path.
+            let end = if head.len() as u64 == count.bytes() {
+                head.len()
+            } else {
+                head.iter().rposition(|&b| b == b'\n').unwrap_or(0)
+            };
+            imports(language, &head[..end])
+        }
+        _ => Vec::new(),
+    };
+    head.truncate(WINDOW);
     Ok(Scanned {
         bytes: count.bytes(),
         count,
         head,
+        imports,
     })
 }
 
@@ -98,6 +131,8 @@ enum Entries {
     Children(BTreeMap<OsString, ChildKind>),
     /// Takes every file and failure when a query is active.
     Fold(Fold),
+    /// Takes every file when a query ranks by fan-in.
+    Hubs(Hubs),
 }
 
 impl Tree {
@@ -112,6 +147,13 @@ impl Tree {
     #[must_use]
     pub fn with_fold(name: String, fold: Fold) -> Self {
         Self::with_entries(name, Entries::Fold(fold))
+    }
+
+    /// Returns a tree whose body is the `top` files, or Go packages, the most other files
+    /// import.
+    #[must_use]
+    pub fn with_hubs(name: String, top: usize) -> Self {
+        Self::with_entries(name, Entries::Hubs(Hubs::new(top)))
     }
 
     fn with_entries(name: String, entries: Entries) -> Self {
@@ -159,6 +201,10 @@ impl Tree {
                 fold.record(path, kind, delta, &file.head);
                 return;
             }
+            Entries::Hubs(hubs) => {
+                hubs.record(path, kind, &file.head, file.imports.clone());
+                return;
+            }
             Entries::Children(children) => children,
         };
         let Some((name, nested)) = split(path) else {
@@ -200,6 +246,7 @@ impl Tree {
                 fold.fail(path);
                 return;
             }
+            Entries::Hubs(_) => return,
             Entries::Children(children) => children,
         };
         let Some((name, nested)) = split(path) else {
@@ -211,6 +258,14 @@ impl Tree {
             _ => {
                 children.insert(name.to_owned(), ChildKind::Unreadable);
             }
+        }
+    }
+
+    /// Ranks the files of a fan-in body by resolving their imports against `root`, the
+    /// walked argument. Does nothing for any other body.
+    pub(crate) fn rank(&mut self, root: &Path) {
+        if let Entries::Hubs(hubs) = &mut self.entries {
+            hubs.rank(root);
         }
     }
 
@@ -265,6 +320,7 @@ impl Tree {
     pub fn into_listing(self) -> Listing {
         let body = match self.entries {
             Entries::Fold(fold) => fold.into_body(self.totals.files),
+            Entries::Hubs(hubs) => hubs.into_body(),
             Entries::Children(mut children) => {
                 count_packages(&mut children, self.manifest_dirs);
                 Body::Children(sorted(children))
@@ -317,7 +373,11 @@ fn count_packages(
 fn sorted(children: BTreeMap<OsString, ChildKind>) -> Vec<Child> {
     let mut children: Vec<Child> = children
         .into_iter()
-        .map(|(name, kind)| Child { name, kind })
+        .map(|(name, kind)| Child {
+            name,
+            kind,
+            importers: None,
+        })
         .collect();
     // BTreeMap order is by name, and the sort is stable, so ties stay by name.
     children.sort_by_key(|c| {

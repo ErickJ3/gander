@@ -251,7 +251,7 @@ impl Reader {
 }
 
 /// Returns the manifest named `file` in `dir`, when there is one gander can read.
-fn parsed(dir: &Path, file: &str) -> Option<Manifest> {
+pub(crate) fn parsed(dir: &Path, file: &str) -> Option<Manifest> {
     let path = dir.join(file);
     let text = read(&path, MAX_BYTES)?;
     let manifest = gander_manifest::parse(file, &text);

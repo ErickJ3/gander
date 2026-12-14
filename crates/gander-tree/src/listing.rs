@@ -99,6 +99,8 @@ pub struct Child {
     pub name: OsString,
     /// Its counts, or why it has none.
     pub kind: ChildKind,
+    /// How many other files import it, in a body ranked by fan-in.
+    pub importers: Option<u64>,
 }
 
 /// A direct child the walk skipped as hidden or ignored.

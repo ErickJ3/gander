@@ -6,7 +6,7 @@ mod cli;
 use clap::Parser;
 use cli::{Cli, Command, InitArgs};
 use gander_cli::{Config, Error, InitTarget, Input, Live, Status, Style, Terminal, UsageError};
-use gander_tree::{Query, Selection};
+use gander_tree::{Order, Query, Selection};
 use std::env;
 use std::io::{self, IsTerminal, Write};
 use std::num::NonZeroUsize;
@@ -69,6 +69,7 @@ fn summarize(cli: Cli) -> Result<Status, Error> {
         query: Query {
             selection,
             top: cli.top,
+            order: Order::Lines,
         },
         live: cli.live.then(|| match terminal(&io::stderr()) {
             Terminal::Yes => Live::InPlace,

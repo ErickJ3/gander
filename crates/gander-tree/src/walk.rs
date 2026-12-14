@@ -2,13 +2,15 @@
 
 use crate::listing::Hidden;
 use crate::manifest;
-use crate::query::{Fold, Query};
+use crate::query::{Fold, Order, Query, ROWS};
 use crate::tree::{self, Scanned, Tree};
+use gander_code::Language;
 use ignore::{DirEntry, WalkBuilder, WalkState};
 use std::collections::HashMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, SyncSender};
 use std::thread;
@@ -47,7 +49,9 @@ pub fn walk(root: &Path, query: &Query) -> io::Result<Walked> {
     let mut yielded = 0;
     let name = root.display().to_string();
     let mut walked = Walked {
-        tree: if query.is_active() {
+        tree: if query.order == Order::FanIn {
+            Tree::with_hubs(name, query.top.map_or(ROWS, NonZeroUsize::get))
+        } else if query.is_active() {
             Tree::with_fold(name, Fold::new(query.top))
         } else {
             Tree::new(name)
@@ -93,6 +97,7 @@ pub fn walk(root: &Path, query: &Query) -> io::Result<Walked> {
     if !query.is_active() {
         manifest::describe(root, &mut walked.tree);
     }
+    walked.tree.rank(root);
     Ok(walked)
 }
 
@@ -150,10 +155,13 @@ fn visit(root: &Path, query: &Query, entry: Result<DirEntry, ignore::Error>) -> 
         if query.selection.as_ref().is_some_and(|s| !s.selects(path)) {
             Found::Skipped
         } else {
-            Found::File(
-                File::open(entry.path())
-                    .and_then(|f| tree::scan_sized(&f, || f.metadata().ok().map(|m| m.len()))),
-            )
+            let language = (query.order == Order::FanIn)
+                .then(|| path.extension().and_then(OsStr::to_str))
+                .flatten()
+                .and_then(Language::from_extension);
+            Found::File(File::open(entry.path()).and_then(|f| {
+                tree::scan_sized(&f, || f.metadata().ok().map(|m| m.len()), language)
+            }))
         }
     } else {
         log::trace!(

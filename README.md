@@ -48,18 +48,7 @@ A Rust, Python, Go or JS/TS file ends with an outline: one row per top-level
 definition, then methods indented under their class, `impl` or trait, each with
 its `START-END` lines ready for `sed -n 'START,ENDp'`:
 
-```
-$ gander crates/gander-tree/src/walk.rs
-crates/gander-tree/src/walk.rs · 217 lines · 7.6 KiB
-first: //! Walking a directory argument and reading each file it counts.
-last:  }
-outline: 10 top-level definitions
-  18-23    pub struct Walked
-  40-97    pub fn walk(root: &Path, query: &Query) -> io::Result<Walked>
-  …
-  172-186  impl Walked
-  175-185    fn fail(&mut self, root: &Path, path: &Path, source: io::Error)
-```
+<img alt="gander on walk.rs: 225 lines, 8.0 KiB, the first and last lines, and an outline of 10 top-level definitions with their line ranges" src="assets/outline.png" width="944">
 
 A row shows the definition's own line, with a signature that spans lines joined
 into one, cut to `--width`. Over 30 rows, methods collapse into a count on their

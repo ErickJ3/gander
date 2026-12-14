@@ -142,7 +142,10 @@ impl Sampler {
     pub fn finish(mut self, source: String) -> Summary {
         let format = if self.detect {
             let whole = self.count.bytes() <= gander_detect::WINDOW as u64;
-            gander_detect::detect(&self.head, whole)
+            match gander_detect::detect(&self.head, whole) {
+                Format::Xml if embeds_html(extension(&source)) => Format::Text,
+                format => format,
+            }
         } else {
             Format::Text
         };
@@ -196,6 +199,15 @@ fn doc_line(source: &str, head: &[u8]) -> Option<(usize, Vec<u8>)> {
     let line = gander_code::meaningful_line(extension(source), head)?;
     (matches!(line.kind, Kind::Generated | Kind::Doc) && line.number > 1)
         .then(|| (line.number, line.text.to_vec()))
+}
+
+/// Returns whether files with extension `ext` mix HTML tags into another syntax, so an
+/// opening tag does not make them XML.
+fn embeds_html(ext: &str) -> bool {
+    matches!(
+        ext,
+        "md" | "markdown" | "mdx" | "html" | "htm" | "vue" | "svelte"
+    )
 }
 
 fn extension(source: &str) -> &str {
@@ -396,6 +408,16 @@ mod tests {
         assert_eq!(s.format, Format::Binary);
         assert_eq!(s.count.lines(), 1);
         assert!(s.first.is_empty() && s.last.is_empty());
+    }
+
+    #[test]
+    fn markup_that_embeds_html_is_not_xml() {
+        let readme = b"<p align=\"center\">\n  <img src=\"logo.png\">\n</p>\n\n# Title\n";
+        let format = |source: &str| scan(source.into(), &readme[..], 1, true).unwrap().format;
+        assert_eq!(format("README.md"), Format::Text);
+        assert_eq!(format("App.vue"), Format::Text);
+        assert_eq!(format("feed.xml"), Format::Xml);
+        assert_eq!(format("stdin"), Format::Xml);
     }
 
     fn doc(source: &str, input: &[u8], n: usize) -> Option<(usize, String)> {

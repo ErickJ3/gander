@@ -175,6 +175,7 @@ fn print_holds_the_required_wording() {
         "hidden",
         "--glob",
         "--top",
+        "--by fan-in",
         "gander -s",
         "most lines",
     ] {

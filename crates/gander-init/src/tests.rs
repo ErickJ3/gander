@@ -41,6 +41,7 @@ fn block_is_ascii_and_names_the_rules() {
         "hidden",
         "--glob",
         "--top",
+        "--by fan-in",
         "gander -s",
         "most lines",
     ] {
